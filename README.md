@@ -30,7 +30,25 @@ python serve.py
 - Android Chrome：選單 → 加到主畫面
 - iPhone Safari：分享 → 加入主畫面
 
-## 用在 Teams、Meet、Zoom
+## 用在 Google Meet、Teams 網頁版（Chrome 擴充功能）
+
+讓會議裡的其他人直接看到你消失，不用裝 OBS。電腦版 Chrome 或 Edge 116 以上可用。
+
+1. 打開 `chrome://extensions`，開啟右上角的「開發人員模式」。
+2. 按「載入未封裝項目」，選**整個專案資料夾**（裡面有 `manifest.json` 的那一層）。
+3. 重新整理會議分頁，照平常開鏡頭。
+4. 點工具列的「鴉隱」圖示，顯示「已接上鏡頭」後按「擷取空背景」，5 秒內離開畫面。
+5. 彈指、按圖示裡的「消失」，或按 `Alt+Shift+Y`。快捷鍵不用切回會議分頁也能用。
+
+- 會議軟體的背景模糊、虛擬背景要關掉，它會再去背一次。
+- 怕開會時誤觸，可以關掉「用彈指觸發」，只用快捷鍵。
+- 消失的只有畫面，麥克風還是開著。擴充功能版沒有音效。
+- 特效出錯時會自動改回原本的鏡頭畫面。
+- 更新程式後，在 `chrome://extensions` 按重新載入，再重新整理會議分頁。
+
+## 用在桌面版 Teams、Zoom（OBS）
+
+桌面版程式裝不了擴充功能，要透過 OBS。先在設定關掉「左右鏡像」，否則對方看到的字是反的。
 
 1. 用 OBS 新增「視窗擷取」，選這個網頁的視窗。滑鼠停 3.5 秒後按鈕會自動隱藏。
 2. OBS 按「啟動虛擬攝影機」，會議軟體的攝影機選「OBS Virtual Camera」。
@@ -47,7 +65,11 @@ python serve.py
 | `src/meshes.js` | 用程式產生的烏鴉、羽毛 3D 模型 |
 | `src/renderer.js` | WebGL2：背景記憶、身體碎裂、紅閃、調色、翅膀殘影 |
 | `src/sound.js` | 合成的振翅與鴉叫聲 |
-| `src/main.js` | 狀態流程與介面 |
+| `src/main.js` | 網頁版的流程與介面 |
+| `extension/hook.js` | 攔下會議網頁開鏡頭的動作 |
+| `extension/engine.js` | 逐格處理鏡頭畫面，再交給會議 |
+| `extension/ml.js` | 在擴充功能自己的頁面執行 MediaPipe |
+| `extension/bridge.js` | 連接設定、快捷鍵與會議頁面，顯示倒數和提示 |
 
 測試彈指判斷：`npm test`
 

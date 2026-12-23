@@ -1,21 +1,19 @@
 import { Renderer } from './renderer.js';
-import { Flock, erosion, ERODE_START, ERODE_TIME, DURATION } from './flock.js';
-import { SnapDetector } from './gesture.js';
+import { Flock, erosion, look, DURATION, RETURN_SPEED } from './flock.js';
+import { SnapWatcher } from './gesture.js';
 import { unlockAudio, playFlock } from './sound.js';
 
 const $ = (id) => document.getElementById(id);
 const canvas = $('stage'), video = $('camera');
-const smooth = (a, b, x) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
 const calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
 
-const RETURN_SPEED = 1.5; // 回來比消失快一點
 const settings = { sensitivity: 50, mirror: true, sound: true, flash: !calm, camera: '' };
 try { Object.assign(settings, JSON.parse(localStorage.getItem('yayin'))); } catch { /* 沒有存過就用預設 */ }
 
 let renderer, vision, stream, flock;
 let mode = 'idle'; // idle → visible → vanishing → hidden → returning → visible
 let t = 0, last = 0, frameId = 0, lastVideoTime = -1, readyAt = 0, counting = false;
-const detectors = new Map(); // 左右手各自偵測
+const snaps = new SnapWatcher();
 
 /* ---------- 開始畫面 ---------- */
 
@@ -75,7 +73,7 @@ async function openCamera() {
 function resetStage() {
   renderer.resize(video.videoWidth, video.videoHeight);
   mode = 'visible'; t = 0; flock = null; lastVideoTime = -1; frameId = 0;
-  detectors.clear();
+  snaps.reset();
   updateButton();
 }
 
@@ -128,29 +126,17 @@ function toggle(origin = null) {
 function finish(next) {
   mode = next;
   readyAt = performance.now() + 500;
-  detectors.clear();
+  snaps.reset();
   updateButton();
 }
 
 function watchHands(now) {
   const aspect = video.videoWidth / video.videoHeight;
   const hands = now < readyAt || counting ? [] : vision.detectHands(video);
-  for (const { id } of hands) if (!detectors.has(id)) detectors.set(id, new SnapDetector());
-  let pinched = false;
-  for (const [id, detector] of detectors) {
-    const points = hands.find((h) => h.id === id)?.points ?? null;
-    detector.sensitivity = settings.sensitivity / 100;
-    const r = detector.update(points, aspect, now);
-    pinched ||= r.pinched;
-    if (points) detector.at = points[9];
-    if (r.snapped) {
-      const { x, y } = detector.at;
-      toggle([settings.mirror ? 1 - x : x, y]);
-      break;
-    }
-  }
-  $('hand').dataset.state = pinched ? 'ready' : hands.length ? 'seen' : 'none';
-  $('hand').textContent = pinched ? '準備好了，彈！' : hands.length ? '看到手了' : '沒看到手';
+  const { state, snapped } = snaps.update(hands, aspect, now, settings.sensitivity / 100);
+  if (snapped) toggle([settings.mirror ? 1 - snapped.x : snapped.x, snapped.y]);
+  $('hand').dataset.state = state;
+  $('hand').textContent = { none: '沒看到手', seen: '看到手了', ready: '準備好了，彈！' }[state];
 }
 
 function onVideoFrame(now) {
@@ -170,14 +156,7 @@ function drawLive(dt) {
   if (mode === 'returning' && (t -= dt * RETURN_SPEED) <= 0) { t = 0; finish('visible'); }
   const active = mode === 'vanishing' || mode === 'returning';
   if (active) flock.update(t, mode === 'vanishing' ? 1 : -1);
-  const end = ERODE_START + ERODE_TIME;
-  renderer.draw({
-    flock, birds: active, mirror: settings.mirror,
-    erosion: mode === 'visible' ? -1 : erosion(t) + Math.max(0, t - end) * 8,
-    plateMix: mode === 'visible' ? 0 : smooth(end - 0.1, end + 0.4, t),
-    grade: mode === 'visible' ? 0 : smooth(0, 0.2, t) * (1 - smooth(2.6, 4.3, t)),
-    flash: active && settings.flash ? smooth(0, 0.04, t) * (1 - smooth(0.24, 0.32, t)) * (mode === 'returning' ? 0.6 : 1) : 0,
-  });
+  renderer.draw({ flock, birds: active, mirror: settings.mirror, ...look(mode, t, settings.flash) });
 }
 
 function loop(now) {

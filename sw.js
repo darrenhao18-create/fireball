@@ -1,5 +1,5 @@
 // 離線可用：大型模型檔快取優先，程式碼網路優先（更新後不會卡舊版）
-const APP = 'app-v1', VENDOR = 'vendor-1.5.0';
+const APP = 'app-v2', VENDOR = 'vendor-1.5.0';
 const FILES = ['./', 'style.css', 'manifest.webmanifest', 'icons/icon-192.png',
   ...['main', 'renderer', 'meshes', 'flock', 'gesture', 'sound', 'vision'].map((n) => `src/${n}.js`)];
 

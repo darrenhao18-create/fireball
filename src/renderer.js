@@ -185,10 +185,10 @@ export class Renderer {
     return { vao, inst, count: mesh.length / 5 };
   }
 
-  resize(w, h) {
-    const gl = this.gl;
+  /** keep=true：只是解析度改變，把已經記住的背景縮放後留著 */
+  resize(w, h, keep = false) {
+    const gl = this.gl, old = this.plates, ow = this.canvas.width, oh = this.canvas.height;
     this.canvas.width = w; this.canvas.height = h;
-    this.plates.forEach((p) => { gl.deleteTexture(p.tex); gl.deleteFramebuffer(p.fbo); });
     this.plates = [0, 1].map(() => {
       const tex = this.#texture(gl.LINEAR_MIPMAP_LINEAR);
       gl.texStorage2D(gl.TEXTURE_2D, Math.floor(Math.log2(Math.max(w, h))) + 1, gl.RGBA8, w, h);
@@ -198,6 +198,15 @@ export class Renderer {
       gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT);
       return { tex, fbo };
     });
+    if (keep && old.length) {
+      gl.bindFramebuffer(gl.READ_FRAMEBUFFER, old[0].fbo);
+      gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, this.plates[0].fbo);
+      gl.blitFramebuffer(0, 0, ow, oh, 0, 0, w, h, gl.COLOR_BUFFER_BIT, gl.LINEAR);
+      gl.bindTexture(gl.TEXTURE_2D, this.plates[0].tex);
+      gl.generateMipmap(gl.TEXTURE_2D);
+    }
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    old.forEach((p) => { gl.deleteTexture(p.tex); gl.deleteFramebuffer(p.fbo); });
   }
 
   setVideo(video) {
