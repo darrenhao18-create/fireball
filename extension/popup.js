@@ -19,6 +19,7 @@ function describe(s) {
   if (s.model === 'loading') return '載入模型中…';
   if (s.model === 'failed') return '特效無法啟動，目前是原本的鏡頭畫面。請重新整理會議分頁。';
   if (s.counting) return '倒數中，請離開畫面。';
+  if (s.mode === 'visible' && !s.captured) return '第一次使用請先按「擷取空背景」，5 秒內離開畫面。沒做這步會留下手和衣服的殘影。';
   if (s.mode === 'vanishing' || s.mode === 'returning') return '施展中…';
   const hand = { none: '沒看到手', seen: '看到手了', ready: '準備好了，彈！' }[s.hand];
   return `${s.mode === 'hidden' ? '你現在是消失狀態' : '已接上鏡頭'}${$('gesture').checked ? `，${hand}` : ''}`;
@@ -28,6 +29,9 @@ async function refresh() {
   const s = await send('status'), idle = s?.live && s.model === 'ready' && !s.counting && $('enabled').checked;
   $('status').textContent = describe(s);
   $('status').dataset.state = idle && $('gesture').checked && s.hand === 'ready' ? 'ready' : '';
+  const setup = idle && s.mode === 'visible' && !s.captured;
+  $('capture').className = setup ? 'primary' : '';
+  $('toggle').className = setup ? '' : 'primary';
   $('toggle').textContent = s?.mode === 'hidden' || s?.mode === 'returning' ? '出現' : '消失';
   $('toggle').disabled = !(idle && (s.mode === 'visible' || s.mode === 'hidden'));
   $('capture').disabled = !(idle && s.mode === 'visible');

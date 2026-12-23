@@ -1,6 +1,7 @@
 import { Renderer } from './renderer.js';
 import { Flock, erosion, look, DURATION, RETURN_SPEED } from './flock.js';
 import { SnapWatcher } from './gesture.js';
+import { Sampler, Background, addHands, merge } from './background.js';
 import { unlockAudio, playFlock } from './sound.js';
 
 const $ = (id) => document.getElementById(id);
@@ -12,8 +13,9 @@ try { Object.assign(settings, JSON.parse(localStorage.getItem('yayin'))); } catc
 
 let renderer, vision, stream, flock;
 let mode = 'idle'; // idle → visible → vanishing → hidden → returning → visible
-let t = 0, last = 0, frameId = 0, lastVideoTime = -1, readyAt = 0, counting = false;
-const snaps = new SnapWatcher();
+let t = 0, last = 0, frameId = 0, lastVideoTime = -1, readyAt = 0, counting = false, lastHands = [];
+const snaps = new SnapWatcher(), sampler = new Sampler();
+let background = new Background(), base = null, hinted = false; // base：發動當下的人像範圍
 
 /* ---------- 開始畫面 ---------- */
 
@@ -72,6 +74,7 @@ async function openCamera() {
 
 function resetStage() {
   renderer.resize(video.videoWidth, video.videoHeight);
+  background = new Background();
   mode = 'visible'; t = 0; flock = null; lastVideoTime = -1; frameId = 0;
   snaps.reset();
   updateButton();
@@ -103,27 +106,45 @@ async function start() {
 
 /* ---------- 特效 ---------- */
 
+const shot = () => sampler.take(video, video.videoWidth, video.videoHeight);
+
+/** 讀目前的人像範圍並交給畫面；now=true 表示剛發動 */
+function readMask(now = false) {
+  const image = shot(), mask = vision.segment(image), clean = renderer.captured;
+  const { gain, moved } = clean ? background.refine(image, mask) : { gain: background.exposure(image, mask) };
+  if (now && (!clean || moved)) addHands(mask, vision.detectHands(video));
+  renderer.setMask(clean || now ? mask : merge(mask, base));
+  renderer.setGain(gain, now);
+  return { mask, moved, gain };
+}
+
 function toggle(origin = null) {
   if (counting || (mode !== 'visible' && mode !== 'hidden')) return;
   const aspect = canvas.width / canvas.height;
   renderer.setVideo(video);
-  const mask = vision.segment(video);
-  renderer.setMask(mask);
+  const { mask, moved, gain } = readMask(true);
   const next = new Flock(mask, aspect, settings.mirror, origin);
   const found = next.coverage > 0.01;
   if (mode === 'visible') {
     if (!found) return say('畫面裡沒看到人');
-    renderer.updatePlate();
+    renderer.learn(gain);
+    renderer.prepare();
     flock = next; t = 0; mode = 'vanishing';
   } else {
     if (found) flock = next; // 人移動過，烏鴉要飛回現在的位置
     t = DURATION; mode = 'returning';
   }
+  base = mask;
+  if (moved) say('鏡頭或燈光好像變了，背景可能對不上，請重新擷取空背景', 5000);
   if (settings.sound) playFlock(mode === 'returning');
   updateButton();
 }
 
 function finish(next) {
+  if (next === 'hidden' && !renderer.captured && !hinted) {
+    hinted = true;
+    say('有殘影嗎？再彈一次回來，按「擷取空背景」就會消失得很乾淨', 6000);
+  }
   mode = next;
   readyAt = performance.now() + 500;
   snaps.reset();
@@ -133,6 +154,7 @@ function finish(next) {
 function watchHands(now) {
   const aspect = video.videoWidth / video.videoHeight;
   const hands = now < readyAt || counting ? [] : vision.detectHands(video);
+  lastHands = hands;
   const { state, snapped } = snaps.update(hands, aspect, now, settings.sensitivity / 100);
   if (snapped) toggle([settings.mirror ? 1 - snapped.x : snapped.x, snapped.y]);
   $('hand').dataset.state = state;
@@ -143,10 +165,12 @@ function onVideoFrame(now) {
   renderer.setVideo(video);
   const eroding = erosion(t) < 1.35;
   if ((mode === 'vanishing' || mode === 'returning') && eroding) {
-    renderer.setMask(vision.segment(video));
-  } else if (mode === 'visible' && frameId++ % 5 === 0) {
-    renderer.setMask(vision.segment(video));
-    renderer.updatePlate(); // 趁人還在，慢慢記住背景
+    readMask();
+  } else if (mode === 'visible' && !renderer.captured && frameId++ % 5 === 0) {
+    const image = shot(), mask = vision.segment(image), gain = background.exposure(image, mask);
+    addHands(mask, lastHands);
+    renderer.setMask(mask);
+    renderer.learn(gain); // 趁人還在，慢慢記住背景
   }
   if (mode === 'visible' || mode === 'hidden') watchHands(now);
 }
@@ -182,7 +206,9 @@ async function captureBackground() {
   updateButton();
   const box = $('countdown');
   box.hidden = false;
+  background.capture('begin', shot());
   for (let n = 5; n > 0; n--) {
+    if (n === 1) background.capture('middle', shot());
     box.firstElementChild.textContent = n;
     await new Promise((r) => setTimeout(r, 1000));
   }
@@ -190,12 +216,12 @@ async function captureBackground() {
   counting = false;
   updateButton();
   if (mode !== 'visible') return; // 倒數途中換了攝影機以外的狀態
-  const mask = vision.segment(video);
-  const seen = mask.data.reduce((n, v) => n + (v > 140), 0) / mask.data.length;
-  if (seen > 0.02) return say('還看得到人，背景沒有更新。請完全離開畫面再試一次', 5000);
-  renderer.setVideo(video);
-  renderer.updatePlate(true);
-  say('背景記好了，回來彈指吧');
+  const image = shot(), verdict = background.capture('finish', image, vision.segment(image));
+  if (verdict.ok) {
+    renderer.setVideo(video);
+    renderer.capture();
+  }
+  say(verdict.text, 5000);
 }
 
 /* ---------- 介面 ---------- */

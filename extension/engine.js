@@ -3,6 +3,7 @@
 import { Renderer } from '../src/renderer.js';
 import { Flock, erosion, look, DURATION, RETURN_SPEED } from '../src/flock.js';
 import { SnapWatcher } from '../src/gesture.js';
+import { Sampler, merge } from '../src/background.js';
 
 const nativeStop = MediaStreamTrack.prototype.stop, nativeClone = MediaStreamTrack.prototype.clone;
 const calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -15,6 +16,7 @@ class Model {
     this.port = port1;
     this.state = 'loading';
     this.waiting = new Map();
+    this.sampler = new Sampler();
     this.next = 0;
     this.opened = new Promise((resolve) => {
       port1.onmessage = ({ data }) => {
@@ -35,11 +37,8 @@ class Model {
 
   /** 縮小後送去辨識；逾時回傳空物件，畫面不會因此卡住 */
   async ask(frame, want, timeout = 400) {
-    const width = 640, height = Math.round((width * frame.displayHeight) / frame.displayWidth);
-    if (this.pad?.canvas.height !== height) this.pad = new OffscreenCanvas(width, height).getContext('2d', { willReadFrequently: true });
-    this.pad.drawImage(frame, 0, 0, width, height);
     // 要傳像素，不能傳 ImageBitmap：它可能存在顯示卡裡，跨到擴充功能頁面時會變成空白
-    const { buffer } = this.pad.getImageData(0, 0, width, height).data;
+    const { width, height, data: { buffer } } = this.sampler.take(frame, frame.displayWidth, frame.displayHeight);
     const id = this.next++;
     const answer = new Promise((resolve) => this.waiting.set(id, resolve));
     this.port.postMessage({ id, buffer, width, height, ...want }, [buffer]);
@@ -51,8 +50,9 @@ class Model {
 
 /** 一台攝影機。會議常常重複開同一台（預覽、入場、改解析度），全部共用一份狀態 */
 class Camera {
-  constructor(app) {
+  constructor(app, id) {
     this.app = app;
+    this.id = id;
     this.outputs = new Set();
     this.snaps = new SnapWatcher();
     this.mode = 'visible';
@@ -156,7 +156,7 @@ class Camera {
     const { renderer } = this, dt = Math.min(0.25, Math.max(0, (frame.timestamp - (this.last ?? frame.timestamp)) / 1e6));
     this.last = frame.timestamp;
 
-    if (this.wantCapture) await this.#capture(frame);
+    if (this.captureStep) await this.#capture(frame);
     if (this.wantToggle) await this.#toggle(frame);
     else if (this.mode === 'visible' || this.mode === 'hidden') this.#watch(frame);
     if (this.mode === 'visible') return frame;
@@ -164,32 +164,41 @@ class Camera {
     if (this.mode === 'vanishing' && (this.t += dt) >= DURATION) this.#finish('hidden');
     if (this.mode === 'returning' && (this.t -= dt * RETURN_SPEED) <= 0) { this.#finish('visible'); return frame; }
     const active = this.mode !== 'hidden';
-    let mask;
-    if (active && erosion(this.t) < 1.35) ({ mask } = await model.ask(frame, { segment: true }));
+    const answer = active && erosion(this.t) < 1.35 ? await this.#ask(frame, { segment: true }) : {};
     renderer.setVideo(frame);
-    if (mask) renderer.setMask(mask);
+    if (answer.mask) this.#useMask(answer);
     if (active) this.flock.update(this.t, this.mode === 'vanishing' ? 1 : -1);
     renderer.draw({ flock: this.flock, birds: active, mirror: false, ...look(this.mode, this.t, settings.flash ?? !calm) });
     // 消失後畫面雖然不動，仍要每格重畫：重複用同一格的話 Chrome 不會送出去，對方會以為斷線
     return new VideoFrame(renderer.canvas, { timestamp: frame.timestamp, duration: frame.duration ?? undefined, alpha: 'discard' });
   }
 
-  /** 看手勢、慢慢記背景。不等結果，畫面不會延遲 */
+  #ask(frame, want, timeout) {
+    return this.app.model.ask(frame, { ...want, camera: this.id, clean: this.renderer.captured }, timeout);
+  }
+
+  #useMask({ mask, gain }, now = false) {
+    // 還沒有乾淨背景時，保留發動當下的範圍（含手和前臂），免得中途漏掉手臂
+    this.renderer.setMask(this.renderer.captured ? mask : merge(mask, this.base));
+    if (gain) this.renderer.setGain(gain, now);
+  }
+
+  /** 看手勢；還沒擷取空背景時順便學背景。不等結果，畫面不會延遲 */
   async #watch(frame) {
     const { model, settings } = this.app;
     if (model.busy) return;
     const hands = settings.gesture && !this.counting && performance.now() > this.readyAt;
-    const segment = this.mode === 'visible' && !this.counting && this.count++ % 5 === 0;
+    const segment = !this.renderer.captured && this.mode === 'visible' && !this.counting && this.count++ % 5 === 0;
     if (!hands) this.#setHand('none');
     if (!hands && !segment) return;
     const keep = frame.clone(), aspect = frame.displayWidth / frame.displayHeight, mode = this.mode;
     try {
-      const answer = await model.ask(keep, { hands, segment });
+      const answer = await this.#ask(keep, { hands, segment });
       if (this.mode !== mode || this.wantToggle || this.counting) return;
       if (answer.mask && this.renderer.canvas.width === keep.displayWidth && this.renderer.canvas.height === keep.displayHeight) {
         this.renderer.setVideo(keep);
         this.renderer.setMask(answer.mask);
-        this.renderer.updatePlate();
+        this.renderer.learn(answer.gain);
       }
       if (!answer.hands) return;
       const { state, snapped } = this.snaps.update(answer.hands, aspect, performance.now(), settings.sensitivity / 100);
@@ -210,26 +219,34 @@ class Camera {
   }
 
   async #toggle(frame) {
-    const { origin } = this.wantToggle, { mask } = await this.app.model.ask(frame, { segment: true }, 1500);
+    const { origin } = this.wantToggle, answer = await this.#ask(frame, { segment: true, hands: true }, 1500), { mask } = answer;
     this.wantToggle = null;
     if (!mask && this.mode === 'visible') return this.app.say('電腦忙不過來，請再試一次');
     const { width, height } = this.renderer.canvas;
     const flock = mask && new Flock(mask, width / height, false, origin), found = flock?.coverage > 0.01;
     if (this.mode === 'visible') {
       if (!found) return this.app.say('畫面裡沒看到人');
+      this.base = null;
       this.renderer.setVideo(frame);
-      this.renderer.setMask(mask);
-      this.renderer.updatePlate();
+      this.#useMask(answer, true);
+      this.renderer.learn(answer.gain);
+      this.renderer.prepare();
       this.flock = flock; this.t = 0; this.mode = 'vanishing';
     } else {
       if (found) this.flock = flock; // 人移動過，烏鴉要飛回現在的位置
       this.t = DURATION; this.mode = 'returning';
     }
+    this.base = mask;
+    if (answer.moved) this.app.say('鏡頭或燈光好像變了，背景可能對不上，請重新擷取空背景');
     this.hand = 'none';
     this.app.report();
   }
 
   #finish(mode) {
+    if (mode === 'hidden' && !this.renderer.captured && !this.hinted) {
+      this.hinted = true;
+      this.app.say('有殘影嗎？再彈一次回來，點「鴉隱」圖示按「擷取空背景」，就會消失得很乾淨');
+    }
     this.mode = mode;
     this.t = mode === 'hidden' ? DURATION : 0;
     this.readyAt = performance.now() + 500;
@@ -241,21 +258,29 @@ class Camera {
     if (!this.live || this.counting || this.mode !== 'visible') return;
     this.counting = true;
     this.app.report();
-    for (let n = 5; n > 0; n--) { this.app.count(n); await wait(1000); }
+    this.captureStep = 'begin';
+    for (let n = 5; n > 0; n--) {
+      this.app.count(n);
+      if (n === 1) this.captureStep = 'middle';
+      await wait(1000);
+    }
     this.app.count(0);
     this.counting = false;
-    this.wantCapture = this.live && this.mode === 'visible';
+    this.captureStep = this.live && this.mode === 'visible' ? 'finish' : null;
     this.app.report();
   }
 
   async #capture(frame) {
-    this.wantCapture = false;
-    const { mask } = await this.app.model.ask(frame, { segment: true }, 1500);
-    if (!mask) return this.app.say('電腦忙不過來，背景沒有更新，請再試一次');
-    if (new Flock(mask, 1, false, null).coverage > 0.02) return this.app.say('還看得到人，背景沒有更新。請完全離開畫面再試一次');
-    this.renderer.setVideo(frame);
-    this.renderer.updatePlate(true);
-    this.app.say('背景記好了，回來彈指吧');
+    const step = this.captureStep;
+    this.captureStep = null;
+    const { verdict } = await this.#ask(frame, { capture: step }, 1500);
+    if (step !== 'finish') return;
+    if (verdict?.ok) {
+      this.renderer.setVideo(frame);
+      this.renderer.capture();
+      this.app.report();
+    }
+    this.app.say(verdict?.text ?? '電腦忙不過來，背景沒有更新，請再試一次');
   }
 }
 
@@ -280,7 +305,7 @@ class App {
   report() {
     const camera = [...this.cameras.values()].find((c) => c.live);
     this.port.postMessage({ type: 'status', status: camera
-      ? { live: true, model: camera.broken ? 'failed' : this.model.state, mode: camera.mode, hand: camera.hand, counting: !!camera.counting }
+      ? { live: true, model: camera.broken ? 'failed' : this.model.state, mode: camera.mode, hand: camera.hand, captured: !!camera.renderer?.captured, counting: !!camera.counting }
       : { live: false } });
   }
 
@@ -292,7 +317,7 @@ class App {
       this.model.opened.then(() => this.report());
     }
     const [source] = stream.getVideoTracks(), id = source.getSettings().deviceId || source.label;
-    if (!this.cameras.has(id)) this.cameras.set(id, new Camera(this));
+    if (!this.cameras.has(id)) this.cameras.set(id, new Camera(this, id));
     const output = this.cameras.get(id).open(source);
     stream.removeTrack(source);
     stream.addTrack(output);

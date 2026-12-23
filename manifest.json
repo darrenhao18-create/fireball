@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "鴉隱：會議彈指消失",
   "short_name": "鴉隱",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "在 Google Meet、Teams 網頁版彈一下手指，化成烏鴉從鏡頭裡消失。影像只在你的電腦上處理。",
   "minimum_chrome_version": "116",
   "icons": { "32": "icons/toolbar-32.png", "48": "icons/toolbar-48.png", "128": "icons/toolbar-128.png" },

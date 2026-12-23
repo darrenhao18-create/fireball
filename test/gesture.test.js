@@ -41,3 +41,4 @@ test('左右手同時入鏡時，任一手彈指都會觸發並回報位置', ()
   assert.deepEqual([snapped.x, snapped.y], [0.5, 0.6]);
   assert.equal(w.update([], 1, 99, 0.5).state, 'none');
 });
+test('電腦較慢、每 0.25 秒才取樣一次也偵測得到', () => assert.equal(run([PINCH, PINCH, null, SNAPPED], 0.5, 200) + run([PINCH, PINCH, SNAPPED], 0.5, 250), 2));

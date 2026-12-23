@@ -33,7 +33,9 @@ export class SnapDetector {
   /** 每個影格餵一次；沒看到手時 landmarks 傳 null。回傳 { snapped, pinched } */
   update(landmarks, aspect, now) {
     const s = this.sensitivity;
-    const windowMs = 200 + 160 * s;
+    // 電腦慢、取樣較疏時，把等待時間放寬一格
+    const windowMs = 200 + 160 * s + Math.min(250, now - (this.lastUpdate ?? now));
+    this.lastUpdate = now;
     if (this.contact && now - this.contact.t > windowMs) this.reset();
     if (!landmarks) return { snapped: false, pinched: false }; // 動作太快時手會短暫追丟，保留狀態
 
