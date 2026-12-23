@@ -1,0 +1,51 @@
+:root{color-scheme:dark;--ink:#fbeee4;--night:#120c0d;--red:#b81d10;--moon:#f7e6d6}
+*{box-sizing:border-box;min-width:0}
+[hidden]{display:none!important}
+html,body{height:100%;margin:0;overflow:hidden}
+body{background:#8c100b;color:var(--ink);font:16px/1.6 "Noto Sans TC","PingFang TC","Microsoft JhengHei",system-ui,sans-serif}
+#stage{position:fixed;inset:0;width:100%;height:100%;object-fit:contain}
+.live{background:#000}
+#camera{position:fixed;width:1px;height:1px;opacity:0;pointer-events:none}
+
+#intro{position:fixed;left:max(7vw,env(safe-area-inset-left));bottom:max(9vh,env(safe-area-inset-bottom));width:min(26rem,86vw)}
+h1{font:900 clamp(72px,12vw,148px)/1 "Noto Serif TC","Songti TC","PMingLiU",serif;margin:0 0 .15em}
+#intro p{margin:0 0 1.25rem;font-size:1.125rem}
+#intro .note{font-size:.875rem;margin:1.25rem 0 0}
+#intro #startError{font-size:1rem;margin:1rem 0 0;padding:.6rem .9rem;background:var(--night);border-radius:6px}
+#startError:empty{display:none}
+.live #intro{display:none}
+
+button{font:inherit;font-weight:600;min-height:48px;padding:0 1.25rem;border:0;border-radius:6px;background:var(--night);color:var(--ink);cursor:pointer}
+button:hover{background:#2c1e20}
+button.primary{background:var(--moon);color:var(--night)}
+button.primary:hover{background:#fff}
+button:disabled{opacity:.5;cursor:default}
+:focus-visible{outline:3px solid #fff;outline-offset:3px}
+
+#bar{position:fixed;left:50%;bottom:max(20px,env(safe-area-inset-bottom));transform:translateX(-50%);gap:8px;display:none;white-space:nowrap}
+#hand{position:fixed;top:max(16px,env(safe-area-inset-top));left:16px;display:none;padding:.3rem .8rem;border-radius:6px;background:var(--night);font-size:.875rem}
+#hand[data-state=ready]{background:var(--red)}
+#hand[data-state=seen]{background:var(--moon);color:var(--night)}
+.live #bar{display:flex}.live #hand{display:block}
+#bar,#hand{transition:opacity .3s}
+.quiet #bar,.quiet #hand{opacity:0}
+.quiet.live{cursor:none}
+
+#toast{position:fixed;left:50%;bottom:calc(max(20px,env(safe-area-inset-bottom)) + 64px);transform:translateX(-50%);width:max-content;max-width:90vw;padding:.6rem 1rem;border-radius:6px;background:var(--night);opacity:0;transition:opacity .25s;pointer-events:none}
+#toast.show{opacity:1}
+#countdown{position:fixed;inset:0;display:grid;place-content:center;text-align:center;pointer-events:none;text-shadow:0 2px 24px #000}
+#countdown strong{font-size:min(40vh,40vw);line-height:1}
+#countdown span{font-size:1.5rem}
+
+dialog{width:min(24rem,92vw);border:0;border-radius:10px;padding:1.5rem;background:var(--night);color:var(--ink)}
+dialog::backdrop{background:#0008}
+dialog h2{margin:0 0 .75rem;font-size:1.375rem}
+dialog label{display:flex;justify-content:space-between;align-items:center;min-height:48px}
+dialog label.stack{display:grid;justify-content:stretch;gap:.3rem;margin-bottom:.75rem}
+dialog p{margin:-.5rem 0 .5rem;font-size:.875rem;color:#d3bfb6}
+select{font:inherit;width:100%;min-height:44px;padding:0 .6rem;border:1px solid #5a4245;border-radius:6px;background:#231819;color:inherit}
+input{accent-color:var(--red)}
+input[type=checkbox]{width:22px;height:22px}
+input[type=range]{width:100%;height:28px}
+dialog button{width:100%;margin-top:1rem}
+@media(prefers-reduced-motion:reduce){*{transition:none!important}}

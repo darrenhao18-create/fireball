@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<title>鴉隱</title>
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="description" content="對著鏡頭彈一下手指，化成烏鴉消失在畫面裡。">
+<meta name="theme-color" content="#7f0908">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icons/icon-192.png">
+<link rel="apple-touch-icon" href="icons/icon-192.png">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<canvas id="stage"></canvas>
+<video id="camera" playsinline muted></video>
+
+<main id="intro">
+  <h1>鴉隱</h1>
+  <p>對著鏡頭彈一下手指，化成烏鴉消失。再彈一下，飛回來。</p>
+  <button id="start" class="primary">開啟攝影機</button>
+  <p id="startError" role="alert"></p>
+  <p class="note">影像只在你的裝置上處理，不會上傳。特效含短暫紅色閃光，可在設定關閉。</p>
+</main>
+
+<div id="hand" data-state="none">沒看到手</div>
+<div id="toast" role="status"></div>
+<div id="countdown" hidden><strong>5</strong><span>請離開畫面</span></div>
+
+<nav id="bar">
+  <button id="background">擷取空背景</button>
+  <button id="toggle" class="primary">消失</button>
+  <button id="openSettings">設定</button>
+</nav>
+
+<dialog id="settings" aria-labelledby="settingsTitle">
+  <form method="dialog">
+    <h2 id="settingsTitle">設定</h2>
+    <label class="stack">攝影機<select id="cameraSelect"></select></label>
+    <label class="stack">彈指靈敏度<input id="sensitivity" type="range" min="0" max="100"></label>
+    <p>彈了沒反應就調高，常常誤觸就調低。</p>
+    <label>左右鏡像<input id="mirror" type="checkbox"></label>
+    <label>音效<input id="sound" type="checkbox"></label>
+    <label>紅色閃光<input id="flash" type="checkbox"></label>
+    <button class="primary">完成</button>
+  </form>
+</dialog>
+<script type="module" src="src/main.js"></script>
+</body>
+</html>

@@ -1,0 +1,16 @@
+{
+  "name": "鴉隱",
+  "short_name": "鴉隱",
+  "description": "對著鏡頭彈一下手指，化成烏鴉消失在畫面裡。",
+  "lang": "zh-Hant",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#8c100b",
+  "theme_color": "#7f0908",
+  "icons": [
+    { "src": "icons/icon-192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ]
+}
