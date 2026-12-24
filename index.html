@@ -30,8 +30,17 @@
 <nav id="bar">
   <button id="background">擷取空背景</button>
   <button id="toggle" class="primary">消失</button>
+  <button id="openItem">懸浮物</button>
   <button id="openSettings">設定</button>
 </nav>
+
+<dialog id="itemDialog" aria-labelledby="itemTitle">
+  <form method="dialog">
+    <h2 id="itemTitle">手上的懸浮物</h2>
+    <section id="item"></section>
+    <button class="primary">完成</button>
+  </form>
+</dialog>
 
 <dialog id="settings" aria-labelledby="settingsTitle">
   <form method="dialog">

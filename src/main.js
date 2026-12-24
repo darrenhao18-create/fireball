@@ -1,6 +1,9 @@
 import { Renderer } from './renderer.js';
 import { Flock, erosion, look, DURATION, RETURN_SPEED } from './flock.js';
 import { SnapWatcher } from './gesture.js';
+import { PalmWatcher } from './palm.js';
+import { buildItem } from './item.js';
+import { itemForm } from './itemform.js';
 import { Sampler, Background, addHands, merge } from './background.js';
 import { unlockAudio, playFlock } from './sound.js';
 
@@ -14,7 +17,7 @@ try { Object.assign(settings, JSON.parse(localStorage.getItem('yayin'))); } catc
 let renderer, vision, stream, flock;
 let mode = 'idle'; // idle → visible → vanishing → hidden → returning → visible
 let t = 0, last = 0, frameId = 0, lastVideoTime = -1, readyAt = 0, counting = false, lastHands = [];
-const snaps = new SnapWatcher(), sampler = new Sampler();
+const snaps = new SnapWatcher(), sampler = new Sampler(), palm = new PalmWatcher();
 let background = new Background(), base = null, hinted = false; // base：發動當下的人像範圍
 
 /* ---------- 開始畫面 ---------- */
@@ -76,7 +79,7 @@ function resetStage() {
   renderer.resize(video.videoWidth, video.videoHeight);
   background = new Background();
   mode = 'visible'; t = 0; flock = null; lastVideoTime = -1; frameId = 0;
-  snaps.reset();
+  snaps.reset(); palm.reset();
   updateButton();
 }
 
@@ -156,9 +159,12 @@ function watchHands(now) {
   const hands = now < readyAt || counting ? [] : vision.detectHands(video);
   lastHands = hands;
   const { state, snapped } = snaps.update(hands, aspect, now, settings.sensitivity / 100);
+  if (mode === 'visible' && renderer.itemSize != null) palm.update(hands, aspect, now);
+  else palm.release();
   if (snapped) toggle([settings.mirror ? 1 - snapped.x : snapped.x, snapped.y]);
-  $('hand').dataset.state = state;
-  $('hand').textContent = { none: '沒看到手', seen: '看到手了', ready: '準備好了，彈！' }[state];
+  const shown = palm.open ? 'palm' : state;
+  $('hand').dataset.state = shown;
+  $('hand').textContent = { none: '沒看到手', seen: '看到手了', ready: '準備好了，彈！', palm: '懸浮中' }[shown];
 }
 
 function onVideoFrame(now) {
@@ -180,7 +186,8 @@ function drawLive(dt) {
   if (mode === 'returning' && (t -= dt * RETURN_SPEED) <= 0) { t = 0; finish('visible'); }
   const active = mode === 'vanishing' || mode === 'returning';
   if (active) flock.update(t, mode === 'vanishing' ? 1 : -1);
-  renderer.draw({ flock, birds: active, mirror: settings.mirror, ...look(mode, t, settings.flash) });
+  if (mode !== 'visible') palm.release(); // 人消失時，手上的東西也收掉
+  renderer.draw({ flock, birds: active, mirror: settings.mirror, palm: palm.step(dt), calm, ...look(mode, t, settings.flash) });
 }
 
 function loop(now) {
@@ -246,7 +253,7 @@ function wake() {
   document.body.classList.remove('quiet');
   clearTimeout(quietTimer);
   quietTimer = setTimeout(() => {
-    if (!$('settings').open && !document.querySelector('#bar :focus-visible')) document.body.classList.add('quiet');
+    if (!document.querySelector('dialog[open]') && !document.querySelector('#bar :focus-visible')) document.body.classList.add('quiet');
   }, 3500);
 }
 for (const e of ['pointermove', 'pointerdown', 'keydown']) addEventListener(e, wake);
@@ -268,15 +275,21 @@ $('start').addEventListener('click', start);
 $('toggle').addEventListener('click', () => toggle());
 $('background').addEventListener('click', captureBackground);
 $('openSettings').addEventListener('click', () => $('settings').showModal());
-$('settings').addEventListener('click', (e) => { if (e.target === e.currentTarget) e.currentTarget.close(); });
+$('openItem').addEventListener('click', () => $('itemDialog').showModal());
+for (const id of ['settings', 'itemDialog']) $(id).addEventListener('click', (e) => { if (e.target === e.currentTarget) e.currentTarget.close(); });
 addEventListener('keydown', (e) => {
-  if (e.code !== 'Space' || mode === 'idle' || !vision || $('settings').open || e.target.closest?.('button')) return;
+  if (e.code !== 'Space' || mode === 'idle' || !vision || document.querySelector('dialog[open]') || e.target.closest?.('button')) return;
   e.preventDefault();
   if (!e.repeat) toggle();
 });
 
 try {
   renderer = new Renderer(canvas);
+  let item;
+  try { item = JSON.parse(localStorage.getItem('yayin-item')); } catch { /* 沒有存過就用預設 */ }
+  const apply = async (next) => renderer.setItem(await buildItem(next), next?.size);
+  apply(item).catch(console.error);
+  itemForm($('item'), item, async (next) => { await apply(next); localStorage.setItem('yayin-item', JSON.stringify(next)); });
   requestAnimationFrame(loop);
 } catch (e) {
   console.error(e);

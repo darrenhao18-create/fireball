@@ -1,6 +1,8 @@
+import { itemForm } from '../src/itemform.js';
+
 const $ = (id) => document.getElementById(id);
 const calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
-const saved = await chrome.storage.local.get({ enabled: true, gesture: true, sensitivity: 50, flash: null });
+const saved = await chrome.storage.local.get({ enabled: true, gesture: true, sensitivity: 50, flash: null, item: null });
 
 for (const key of ['enabled', 'gesture', 'flash']) {
   $(key).checked = saved[key] ?? !calm;
@@ -8,6 +10,8 @@ for (const key of ['enabled', 'gesture', 'flash']) {
 }
 $('sensitivity').value = saved.sensitivity;
 $('sensitivity').addEventListener('input', (e) => chrome.storage.local.set({ sensitivity: +e.target.value }));
+
+itemForm($('item'), saved.item, (item) => chrome.storage.local.set({ item }), () => chrome.runtime.openOptionsPage());
 
 const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
 const send = (type) => chrome.tabs.sendMessage(tab.id, { type }).catch(() => null);
@@ -21,8 +25,8 @@ function describe(s) {
   if (s.counting) return '倒數中，請離開畫面。';
   if (s.mode === 'visible' && !s.captured) return '第一次使用請先按「擷取空背景」，5 秒內離開畫面。沒做這步會留下手和衣服的殘影。';
   if (s.mode === 'vanishing' || s.mode === 'returning') return '施展中…';
-  const hand = { none: '沒看到手', seen: '看到手了', ready: '準備好了，彈！' }[s.hand];
-  return `${s.mode === 'hidden' ? '你現在是消失狀態' : '已接上鏡頭'}${$('gesture').checked ? `，${hand}` : ''}`;
+  const hand = { none: '沒看到手', seen: '看到手了', ready: '準備好了，彈！', palm: '懸浮中' }[s.hand];
+  return `${s.mode === 'hidden' ? '你現在是消失狀態' : '已接上鏡頭'}${$('gesture').checked || s.hand === 'palm' ? `，${hand}` : ''}`;
 }
 
 async function refresh() {

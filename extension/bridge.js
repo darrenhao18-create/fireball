@@ -1,6 +1,6 @@
 // 擴充功能端：連接設定、快捷鍵、彈出視窗與會議網頁，並在頁面上顯示倒數和提示。
 (() => {
-  const DEFAULTS = { enabled: true, gesture: true, sensitivity: 50, flash: null };
+  const DEFAULTS = { enabled: true, gesture: true, sensitivity: 50, flash: null, item: null };
   const { port1: port, port2 } = new MessageChannel();
   window.postMessage({ yayin: 'link', base: chrome.runtime.getURL('') }, '*', [port2]);
 

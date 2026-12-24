@@ -1,6 +1,7 @@
 import { crowMesh, featherMesh } from './meshes.js';
 import { STRIDE } from './flock.js';
 import { fillBody } from './background.js';
+import { ItemView, place } from './item.js';
 
 const QUAD = `#version 300 es
 in vec2 p; uniform float uFlip; out vec2 uv;
@@ -311,6 +312,12 @@ export class Renderer {
     this.gain = this.gain.map((g, i) => (now ? gain[i] : g + (gain[i] - g) * 0.15));
   }
 
+  /** 設定手上的懸浮物；沒有內容時傳 null */
+  setItem(canvas, size) {
+    this.itemSize = canvas ? size : null;
+    if (canvas) (this.item ??= new ItemView(this.gl)).load(canvas);
+  }
+
   draw(s) {
     const gl = this.gl, aspect = this.canvas.width / this.canvas.height;
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
@@ -322,6 +329,7 @@ export class Renderer {
     set('uGain', ...this.gain);
     set('uReach', s.flock?.reach ?? 1); set('uOrigin', ...(s.moon ?? s.flock?.origin ?? [0.5, 0.5]));
     gl.drawArrays(gl.TRIANGLES, 0, 3);
+    if (s.palm && this.itemSize != null) this.item.draw(place(s.palm, aspect, this.item.shape, this.itemSize, s.mirror, s.calm), aspect);
     if (!s.flock || !s.birds) return;
 
     gl.useProgram(this.birdProg.id);
