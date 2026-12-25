@@ -1,5 +1,8 @@
 import { crowMesh, featherMesh } from './meshes.js';
 import { STRIDE } from './flock.js';
+import { fillBody } from './background.js';
+import { ItemView, place } from './item.js';
+import { BlackFlashView } from './blackflash.js';
 
 const QUAD = `#version 300 es
 in vec2 p; uniform float uFlip; out vec2 uv;
@@ -20,20 +23,52 @@ float dilated(vec2 c){           // 往外擴張的人像範圍，避免身體�
   return m;
 }`;
 
-// 背景板：沒有人的像素慢慢更新，alpha 記錄「看過沒」（預乘，給 mipmap 補洞用）
-const PLATE = `${COMMON}
-uniform float uForce, uRate;
+// 邊看邊學背景（還沒擷取空背景時用）：每個像素做多數決，alpha 是票數。
+// 顏色相同加一票，不同扣一票，扣完才換人，所以短暫經過的手臂留不下來。
+const VOTE = `${COMMON}
+const float D = 4./255.;
+uniform vec3 uGain;
 void main(){
   vec4 prev = texture(uPlate,uv);
-  vec3 live = texture(uVideo,uv).rgb;
-  if(uForce>.5){ o = vec4(live,1); return; }
   if(dilated(uv)>.12){ o = prev; return; }
-  o = vec4(prev.a>.5 ? mix(prev.rgb,live,uRate) : live, 1);
+  // 先換算到同一個曝光，鏡頭忽明忽暗時才不會拼出一塊一塊的邊
+  vec3 live = min(texture(uVideo,uv).rgb/uGain, 1.);
+  // 用周圍一小塊的平均來比，單一像素的雜訊不會影響投票
+  vec3 a = vec3(0), b = vec3(0); float n = 0.;
+  vec2 px = 2.5/vec2(textureSize(uPlate,0)); // 落在像素之間，每次取樣已含 4 個像素
+  for(int y=-1;y<=1;y++) for(int x=-1;x<=1;x++){
+    vec2 c = uv+vec2(x,y)*px;
+    vec4 old = texture(uPlate,c);
+    if(old.a<.5*D) continue;
+    a += old.rgb; b += min(texture(uVideo,c).rgb/uGain, 1.); n += 1.;
+  }
+  vec3 d = abs(a-b)/max(n,1.);
+  bool same = max(d.r,max(d.g,d.b))<.05;
+  if(prev.a<.5*D) o = vec4(live,D);
+  else if(same) o = vec4(mix(prev.rgb,live,.15), min(1.,prev.a+D));
+  else o = prev.a-D<.5*D ? vec4(live,D) : vec4(prev.rgb,prev.a-D);
+}`;
+
+// 整理成合成用的背景：alpha 1 = 知道這裡是什麼，0 = 還不知道（交給 mipmap 補）
+const PUBLISH = `${COMMON}
+uniform float uCapture;
+void main(){
+  if(uCapture>.5){ o = vec4(texture(uVideo,uv).rgb,1); return; }
+  // 靠近未知區域的地方逐漸變透明，讓看過的背景和補色柔和接上，不留切邊
+  float known = 0.;
+  for(int i=0;i<24;i++){
+    float a = float(i)*.7854 + float(i/8)*.26, r = .008*float(i/8+1);
+    known += step(.04, texture(uPlate, uv+vec2(cos(a)/uAspect,sin(a))*r).a);
+  }
+  vec4 v = texture(uPlate,uv);
+  float k = v.a>.04 ? smoothstep(.55,1.,known/24.) : 0.;
+  o = vec4(v.rgb*k,k);
 }`;
 
 const COMPOSITE = `${COMMON}
 uniform float uMirror, uErosion, uPlateMix, uGrade, uFlash, uReach, uMoon, uIdle;
-uniform vec2 uOrigin;
+uniform vec2 uOrigin; uniform vec3 uGain;
+uniform float uPunch, uInk, uLines, uDread, uSeed; uniform vec3 uCam; uniform vec4 uShock, uAura0, uAura1; // 黑閃
 float hash(vec2 p){ p=fract(p*vec2(123.34,456.21)); p+=dot(p,p+45.32); return fract(p.x*p.y); }
 float noise(vec2 p){ vec2 i=floor(p), f=fract(p); f=f*f*(3.-2.*f);
   return mix(mix(hash(i),hash(i+vec2(1,0)),f.x),mix(hash(i+vec2(0,1)),hash(i+vec2(1,1)),f.x),f.y); }
@@ -51,11 +86,18 @@ void main(){
     vec3 m = vec3(.97,.90,.84) - .10*noise(q*7.) - .05*noise(q*19.);
     o = vec4(mix(sky + .10*exp(-6.*max(d-uMoon,0.)), m, moon),1); return;
   }
-  vec2 c = vec2(mix(uv.x,1.-uv.x,uMirror), uv.y);
+  vec2 w = uv, hit = vec2(0); float len = 0., ring = 0.;
+  if(uPunch>.5){                 // 黑閃：畫面震動，震波把空間往外推
+    w = (uv-.5)/uCam.z + .5 + uCam.xy;
+    hit = (w-.5)*vec2(uAspect,1) - uShock.xy; len = length(hit)+1e-4; hit /= len;
+    ring = uShock.w*exp(-pow((len-uShock.z)/.09,2.));
+    w -= hit*ring/vec2(uAspect,1);
+  }
+  vec2 c = vec2(mix(w.x,1.-w.x,uMirror), w.y);
   vec3 live = texture(uVideo,c).rgb;
   vec3 col = live;
   if(uErosion>-.25 || uPlateMix>0.){
-    vec3 bg = plate(c);
+    vec3 bg = min(plate(c)*uGain, 1.);
     float body = smoothstep(.3,.7,texture(uMask,c).r);
     float cover = smoothstep(.08,.3,dilated(c));
     vec2 d = q-(uOrigin-.5)*vec2(uAspect,1);
@@ -75,6 +117,23 @@ void main(){
   col = mix(col,g,uGrade);
   float inv = 1.-smoothstep(.10,.52,dot(col,vec3(.299,.587,.114)));
   col = mix(col, vec3(.80,.065,.02)*inv + vec3(.012,.01,.015), uFlash);
+  if(uPunch>.5){
+    float k = 1.-dot(col,vec3(.299,.587,.114));
+    vec2 p = (w-.5)*vec2(uAspect,1);
+    for(int i=0;i<2;i++){        // 拳頭四周壓暗染紅，黑色閃電才跳得出來
+      vec4 a = i==0 ? uAura0 : uAura1; vec2 e = (p-a.xy)/a.z;
+      col = mix(col, col*vec3(.50,.13,.15), a.w*exp(-dot(e,e)));
+    }
+    col.r += ring*5.;
+    float g = dot(col,vec3(.299,.587,.114));
+    col = mix(col, mix(vec3(g),col,.3)*vec3(.60,.25,.27), uDread*smoothstep(-.1,.9,len));
+    float line = smoothstep(.60,.72,noise(hit*24.+uSeed))*smoothstep(.30,.85,len+.35*noise(hit*7.-uSeed));
+    col = mix(col, vec3(.02,.004,.008), line*uLines);
+    // 衝擊格：亮的背景變黑，暗的地方變紅，最暗的燒白
+    vec3 ink = mix(vec3(.015,.0,.005), vec3(.86,.03,.05), smoothstep(.56,.72,k));
+    ink = mix(ink, vec3(1.,.93,.88), smoothstep(.80,.93,k));
+    col = mix(col, ink, uInk);
+  }
   o = vec4(col,1);
 }`;
 
@@ -113,7 +172,8 @@ export class Renderer {
     this.canvas = canvas;
     const gl = this.gl = canvas.getContext('webgl2', { antialias: true, alpha: false, premultipliedAlpha: true });
     if (!gl) throw new Error('NO_WEBGL2');
-    this.plateProg = this.#program(QUAD, PLATE);
+    this.voteProg = this.#program(QUAD, VOTE);
+    this.publishProg = this.#program(QUAD, PUBLISH);
     this.compProg = this.#program(QUAD, COMPOSITE);
     this.birdProg = this.#program(BIRD_V, BIRD_F);
     this.quad = gl.createVertexArray();
@@ -126,7 +186,8 @@ export class Renderer {
     this.mask = this.#texture(gl.LINEAR);
     gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
     gl.texImage2D(gl.TEXTURE_2D, 0, gl.RG8, 1, 1, 0, gl.RG, gl.UNSIGNED_BYTE, new Uint8Array(2));
-    this.plates = [];
+    this.blackflash = new BlackFlashView(gl);
+    this.gain = [1, 1, 1];
     this.resize(canvas.width, canvas.height);
   }
 
@@ -185,19 +246,34 @@ export class Renderer {
     return { vao, inst, count: mesh.length / 5 };
   }
 
-  resize(w, h) {
-    const gl = this.gl;
+  #surface(w, h, mipmaps) {
+    const gl = this.gl, tex = this.#texture(mipmaps ? gl.LINEAR_MIPMAP_LINEAR : gl.LINEAR);
+    gl.texStorage2D(gl.TEXTURE_2D, mipmaps ? Math.floor(Math.log2(Math.max(w, h))) + 1 : 1, gl.RGBA8, w, h);
+    const fbo = gl.createFramebuffer();
+    gl.bindFramebuffer(gl.FRAMEBUFFER, fbo);
+    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, tex, 0);
+    gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT);
+    return { tex, fbo };
+  }
+
+  /** keep=true：只是解析度改變，把已經記住的背景縮放後留著 */
+  resize(w, h, keep = false) {
+    const gl = this.gl, old = this.votes && [this.plate, ...this.votes], ow = this.canvas.width, oh = this.canvas.height;
     this.canvas.width = w; this.canvas.height = h;
-    this.plates.forEach((p) => { gl.deleteTexture(p.tex); gl.deleteFramebuffer(p.fbo); });
-    this.plates = [0, 1].map(() => {
-      const tex = this.#texture(gl.LINEAR_MIPMAP_LINEAR);
-      gl.texStorage2D(gl.TEXTURE_2D, Math.floor(Math.log2(Math.max(w, h))) + 1, gl.RGBA8, w, h);
-      const fbo = gl.createFramebuffer();
-      gl.bindFramebuffer(gl.FRAMEBUFFER, fbo);
-      gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, tex, 0);
-      gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT);
-      return { tex, fbo };
-    });
+    this.plate = this.#surface(w, h, true);
+    this.votes = [this.#surface(w, h), this.#surface(w, h)];
+    if (!keep) this.captured = false;
+    else if (old) {
+      [this.plate, ...this.votes].forEach((to, i) => {
+        gl.bindFramebuffer(gl.READ_FRAMEBUFFER, old[i].fbo);
+        gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, to.fbo);
+        gl.blitFramebuffer(0, 0, ow, oh, 0, 0, w, h, gl.COLOR_BUFFER_BIT, gl.LINEAR);
+      });
+      gl.bindTexture(gl.TEXTURE_2D, this.plate.tex);
+      gl.generateMipmap(gl.TEXTURE_2D);
+    }
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    old?.forEach((p) => { gl.deleteTexture(p.tex); gl.deleteFramebuffer(p.fbo); });
   }
 
   setVideo(video) {
@@ -207,24 +283,17 @@ export class Renderer {
   }
 
   setMask(m) {
-    // R = 原始人像；G = 往下補滿的人像。衣服常有一塊沒被認出來，但鏡頭前
-    // 頭和肩膀以下幾乎都是身體，補滿後才不會把衣服記成背景。
-    const gl = this.gl, { width: w, height: h } = m, rg = new Uint8Array(w * h * 2);
-    for (let x = 0; x < w; x++) {
-      let below = 0;
-      for (let y = 0, i = x; y < h; y++, i += w) {
-        if (m.data[i] > 150) below = 255;
-        rg[i * 2] = m.data[i]; rg[i * 2 + 1] = Math.max(below, m.data[i]);
-      }
-    }
+    // R = 人像；G = 人像 + 補滿的身體（只有還沒擷取空背景時才補）
+    const gl = this.gl, { width: w, height: h } = m, cover = this.captured ? m.data : fillBody(m), rg = new Uint8Array(w * h * 2);
+    for (let i = 0; i < w * h; i++) { rg[i * 2] = m.data[i]; rg[i * 2 + 1] = cover[i]; }
     gl.bindTexture(gl.TEXTURE_2D, this.mask);
     gl.texImage2D(gl.TEXTURE_2D, 0, gl.RG8, w, h, 0, gl.RG, gl.UNSIGNED_BYTE, rg);
   }
 
-  #bind(prog) {
+  #bind(prog, plate = this.plate) {
     const gl = this.gl;
     gl.useProgram(prog.id);
-    [this.video, this.mask, this.plates[0].tex].forEach((t, i) => { gl.activeTexture(gl.TEXTURE0 + i); gl.bindTexture(gl.TEXTURE_2D, t); });
+    [this.video, this.mask, plate.tex].forEach((t, i) => { gl.activeTexture(gl.TEXTURE0 + i); gl.bindTexture(gl.TEXTURE_2D, t); });
     gl.activeTexture(gl.TEXTURE0);
     gl.viewport(0, 0, this.canvas.width, this.canvas.height);
     gl.bindVertexArray(this.quad);
@@ -232,18 +301,48 @@ export class Renderer {
     return (name, ...v) => prog.u[name] && gl[`uniform${v.length}f`](prog.u[name], ...v);
   }
 
-  /** force=true：把現在整個畫面當成空背景 */
-  updatePlate(force = false) {
-    const gl = this.gl, [, back] = this.plates;
-    const set = this.#bind(this.plateProg);
-    set('uFlip', 1); set('uAspect', this.canvas.width / this.canvas.height);
-    set('uForce', force ? 1 : 0); set('uRate', 0.08);
+  /** 還沒擷取空背景時，從目前的畫面學一點背景；gain 是現在比參考曝光亮多少 */
+  learn(gain) {
+    if (this.captured) return;
+    const gl = this.gl, [front, back] = this.votes;
+    const set = this.#bind(this.voteProg, front);
+    set('uFlip', 1); set('uAspect', this.canvas.width / this.canvas.height); set('uGain', ...gain);
     gl.bindFramebuffer(gl.FRAMEBUFFER, back.fbo);
     gl.drawArrays(gl.TRIANGLES, 0, 3);
+    this.votes.reverse();
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
-    this.plates.reverse();
-    gl.bindTexture(gl.TEXTURE_2D, back.tex);
+  }
+
+  /** 發動前呼叫：把學到的背景整理好。平常不做，省效能 */
+  prepare() {
+    if (!this.captured) this.#publish(0);
+  }
+
+  /** 把現在整個畫面當成空背景並鎖定，之後不再自動更新 */
+  capture() {
+    this.#publish(1);
+    this.captured = true;
+  }
+
+  #publish(capture) {
+    const gl = this.gl, set = this.#bind(this.publishProg, this.votes[0]);
+    set('uFlip', 1); set('uCapture', capture); set('uAspect', this.canvas.width / this.canvas.height);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, this.plate.fbo);
+    gl.drawArrays(gl.TRIANGLES, 0, 3);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    gl.bindTexture(gl.TEXTURE_2D, this.plate.tex);
     gl.generateMipmap(gl.TEXTURE_2D);
+  }
+
+  /** 背景要乘上的亮度，讓它跟現在的鏡頭一致；now=true 立即套用，否則慢慢靠過去 */
+  setGain(gain, now = false) {
+    this.gain = this.gain.map((g, i) => (now ? gain[i] : g + (gain[i] - g) * 0.15));
+  }
+
+  /** 設定手上的懸浮物；沒有內容時傳 null */
+  setItem(canvas, size) {
+    this.itemSize = canvas ? size : null;
+    if (canvas) (this.item ??= new ItemView(this.gl)).load(canvas);
   }
 
   draw(s) {
@@ -254,8 +353,17 @@ export class Renderer {
     set('uIdle', s.idle ? 1 : 0); set('uMoon', s.moonSize ?? 0); set('uMirror', s.mirror ? 1 : 0);
     set('uErosion', s.erosion ?? -1); set('uPlateMix', s.plateMix ?? 0);
     set('uGrade', s.grade ?? 0); set('uFlash', s.flash ?? 0);
+    set('uGain', ...this.gain);
     set('uReach', s.flock?.reach ?? 1); set('uOrigin', ...(s.moon ?? s.flock?.origin ?? [0.5, 0.5]));
+    const { punch } = s;
+    set('uPunch', punch ? 1 : 0);
+    if (punch) {
+      set('uInk', punch.ink); set('uLines', punch.lines); set('uDread', punch.dread); set('uSeed', punch.seed);
+      set('uCam', ...punch.cam); set('uShock', ...punch.shock); set('uAura0', ...punch.aura[0]); set('uAura1', ...punch.aura[1]);
+    }
     gl.drawArrays(gl.TRIANGLES, 0, 3);
+    if (punch) this.blackflash.draw(punch, aspect);
+    if (s.palm && this.itemSize != null) this.item.draw(place(s.palm, aspect, this.item.shape, this.itemSize, s.mirror, s.calm), aspect);
     if (!s.flock || !s.birds) return;
 
     gl.useProgram(this.birdProg.id);

@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<title>鴉隱</title>
+<link rel="stylesheet" href="popup.css">
+</head>
+<body>
+<header>
+  <h1>鴉隱</h1>
+  <label>啟用<input id="enabled" type="checkbox"></label>
+</header>
+<p id="status" role="status">讀取中…</p>
+<div id="actions">
+  <button id="toggle" class="primary" disabled>消失</button>
+  <button id="capture" disabled>擷取空背景</button>
+</div>
+<details>
+  <summary>手上的懸浮物</summary>
+  <section id="item"></section>
+  <p class="hint">自己看到的字會左右相反，對方看到的是正的。</p>
+</details>
+<label>用彈指觸發<input id="gesture" type="checkbox"></label>
+<label class="stack">彈指靈敏度<input id="sensitivity" type="range" min="0" max="100"></label>
+<label>黑閃（握拳、揮拳）<input id="blackflash" type="checkbox"></label>
+<label>紅色閃光<input id="flash" type="checkbox"></label>
+<p id="shortcut"></p>
+<script type="module" src="popup.js"></script>
+</body>
+</html>

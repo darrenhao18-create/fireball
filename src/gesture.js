@@ -33,7 +33,9 @@ export class SnapDetector {
   /** 每個影格餵一次；沒看到手時 landmarks 傳 null。回傳 { snapped, pinched } */
   update(landmarks, aspect, now) {
     const s = this.sensitivity;
-    const windowMs = 200 + 160 * s;
+    // 電腦慢、取樣較疏時，把等待時間放寬一格
+    const windowMs = 200 + 160 * s + Math.min(250, now - (this.lastUpdate ?? now));
+    this.lastUpdate = now;
     if (this.contact && now - this.contact.t > windowMs) this.reset();
     if (!landmarks) return { snapped: false, pinched: false }; // 動作太快時手會短暫追丟，保留狀態
 
@@ -54,5 +56,26 @@ export class SnapDetector {
       }
     }
     return { snapped: false, pinched: false };
+  }
+}
+
+/** 左右手各用一個偵測器；網頁版和擴充功能共用 */
+export class SnapWatcher {
+  constructor() { this.detectors = new Map(); }
+
+  reset() { this.detectors.clear(); }
+
+  /** hands: [{ id, points }]。回傳 { state: 'none'|'seen'|'ready', snapped: 彈指位置或 null } */
+  update(hands, aspect, now, sensitivity) {
+    for (const { id } of hands) if (!this.detectors.has(id)) this.detectors.set(id, new SnapDetector());
+    let pinched = false;
+    for (const [id, detector] of this.detectors) {
+      const points = hands.find((h) => h.id === id)?.points ?? null;
+      detector.sensitivity = sensitivity;
+      const r = detector.update(points, aspect, now);
+      pinched ||= r.pinched;
+      if (r.snapped) return { state: 'seen', snapped: points[MIDDLE_MCP] };
+    }
+    return { state: pinched ? 'ready' : hands.length ? 'seen' : 'none', snapped: null };
   }
 }

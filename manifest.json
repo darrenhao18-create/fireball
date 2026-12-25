@@ -1,0 +1,42 @@
+{
+  "manifest_version": 3,
+  "name": "鴉隱：會議彈指消失",
+  "short_name": "鴉隱",
+  "version": "1.3.0",
+  "description": "在 Google Meet、Teams 網頁版彈一下手指，化成烏鴉從鏡頭裡消失。影像只在你的電腦上處理。",
+  "minimum_chrome_version": "116",
+  "icons": { "32": "icons/toolbar-32.png", "48": "icons/toolbar-48.png", "128": "icons/toolbar-128.png" },
+  "action": {
+    "default_popup": "extension/popup.html",
+    "default_icon": { "32": "icons/toolbar-32.png", "48": "icons/toolbar-48.png" }
+  },
+  "options_ui": { "page": "extension/item.html", "open_in_tab": true },
+  "permissions": ["storage"],
+  "background": { "service_worker": "extension/background.js" },
+  "commands": {
+    "toggle": { "suggested_key": { "default": "Alt+Shift+Y" }, "description": "消失／出現" }
+  },
+  "content_scripts": [
+    {
+      "matches": ["https://meet.google.com/*", "https://teams.microsoft.com/*", "https://teams.live.com/*", "https://teams.cloud.microsoft/*"],
+      "js": ["extension/hook.js"],
+      "run_at": "document_start",
+      "world": "MAIN",
+      "all_frames": true
+    },
+    {
+      "matches": ["https://meet.google.com/*", "https://teams.microsoft.com/*", "https://teams.live.com/*", "https://teams.cloud.microsoft/*"],
+      "js": ["extension/bridge.js"],
+      "run_at": "document_start",
+      "all_frames": true
+    }
+  ],
+  "web_accessible_resources": [
+    {
+      "resources": ["extension/engine.js", "extension/ml.html", "src/*.js"],
+      "matches": ["https://meet.google.com/*", "https://teams.microsoft.com/*", "https://teams.live.com/*", "https://teams.cloud.microsoft/*"]
+    }
+  ],
+  "content_security_policy": { "extension_pages": "script-src 'self' 'wasm-unsafe-eval'; object-src 'self'" },
+  "cross_origin_embedder_policy": { "value": "require-corp" }
+}

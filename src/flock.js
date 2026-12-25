@@ -4,6 +4,7 @@
 // 座標：y 由 -1（畫面底）到 1（頂），x 由 -aspect 到 aspect，z 朝向觀眾。
 
 export const ERODE_START = 0.28, ERODE_TIME = 1.25, DURATION = 4.6;
+export const RETURN_SPEED = 1.5; // 回來比消失快一點
 export const STRIDE = 16; // pos3 vel3 fwd3 up3 scale phase flapRate alpha
 const CROWS = 150, FEATHERS = 120;
 
@@ -12,6 +13,18 @@ const smooth = (a, b, x) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a
 
 /** 身體碎掉的進度；1.35 時連最遠、雜訊最大的地方也消失了 */
 export const erosion = (t) => (t < ERODE_START ? -0.3 : -0.3 + 1.65 * Math.min(1, (t - ERODE_START) / ERODE_TIME));
+
+/** 某個時間點的畫面參數；mode: visible / vanishing / hidden / returning */
+export function look(mode, t, allowFlash) {
+  if (mode === 'visible') return { erosion: -1, plateMix: 0, grade: 0, flash: 0 };
+  const end = ERODE_START + ERODE_TIME, active = mode !== 'hidden';
+  return {
+    erosion: erosion(t) + Math.max(0, t - end) * 8,
+    plateMix: smooth(end - 0.1, end + 0.4, t),
+    grade: smooth(0, 0.2, t) * (1 - smooth(2.6, 4.3, t)),
+    flash: active && allowFlash ? smooth(0, 0.04, t) * (1 - smooth(0.24, 0.32, t)) * (mode === 'returning' ? 0.6 : 1) : 0,
+  };
+}
 
 export class Flock {
   /**

@@ -1,21 +1,26 @@
 import { Renderer } from './renderer.js';
-import { Flock, erosion, ERODE_START, ERODE_TIME, DURATION } from './flock.js';
-import { SnapDetector } from './gesture.js';
-import { unlockAudio, playFlock } from './sound.js';
+import { Flock, erosion, look, DURATION, RETURN_SPEED } from './flock.js';
+import { SnapWatcher } from './gesture.js';
+import { PalmWatcher } from './palm.js';
+import { buildItem } from './item.js';
+import { itemForm } from './itemform.js';
+import { FistWatcher } from './fist.js';
+import { BlackFlash } from './blackflash.js';
+import { Sampler, Background, addHands, merge } from './background.js';
+import { unlockAudio, playFlock, playCharge, playBlackFlash } from './sound.js';
 
 const $ = (id) => document.getElementById(id);
 const canvas = $('stage'), video = $('camera');
-const smooth = (a, b, x) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
 const calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
 
-const RETURN_SPEED = 1.5; // 回來比消失快一點
-const settings = { sensitivity: 50, mirror: true, sound: true, flash: !calm, camera: '' };
+const settings = { sensitivity: 50, mirror: true, sound: true, flash: !calm, blackflash: true, camera: '' };
 try { Object.assign(settings, JSON.parse(localStorage.getItem('yayin'))); } catch { /* 沒有存過就用預設 */ }
 
 let renderer, vision, stream, flock;
 let mode = 'idle'; // idle → visible → vanishing → hidden → returning → visible
-let t = 0, last = 0, frameId = 0, lastVideoTime = -1, readyAt = 0, counting = false;
-const detectors = new Map(); // 左右手各自偵測
+let t = 0, last = 0, frameId = 0, lastVideoTime = -1, readyAt = 0, counting = false, lastHands = [];
+const snaps = new SnapWatcher(), sampler = new Sampler(), palm = new PalmWatcher(), fists = new FistWatcher(), punch = new BlackFlash();
+let background = new Background(), base = null, hinted = false; // base：發動當下的人像範圍
 
 /* ---------- 開始畫面 ---------- */
 
@@ -74,8 +79,9 @@ async function openCamera() {
 
 function resetStage() {
   renderer.resize(video.videoWidth, video.videoHeight);
+  background = new Background();
   mode = 'visible'; t = 0; flock = null; lastVideoTime = -1; frameId = 0;
-  detectors.clear();
+  snaps.reset(); palm.reset(); fists.reset(); punch.reset();
   updateButton();
 }
 
@@ -105,62 +111,79 @@ async function start() {
 
 /* ---------- 特效 ---------- */
 
+const shot = () => sampler.take(video, video.videoWidth, video.videoHeight);
+
+/** 讀目前的人像範圍並交給畫面；now=true 表示剛發動 */
+function readMask(now = false) {
+  const image = shot(), mask = vision.segment(image), clean = renderer.captured;
+  const { gain, moved } = clean ? background.refine(image, mask) : { gain: background.exposure(image, mask) };
+  if (now && (!clean || moved)) addHands(mask, vision.detectHands(video));
+  renderer.setMask(clean || now ? mask : merge(mask, base));
+  renderer.setGain(gain, now);
+  return { mask, moved, gain };
+}
+
 function toggle(origin = null) {
   if (counting || (mode !== 'visible' && mode !== 'hidden')) return;
   const aspect = canvas.width / canvas.height;
   renderer.setVideo(video);
-  const mask = vision.segment(video);
-  renderer.setMask(mask);
+  const { mask, moved, gain } = readMask(true);
   const next = new Flock(mask, aspect, settings.mirror, origin);
   const found = next.coverage > 0.01;
   if (mode === 'visible') {
     if (!found) return say('畫面裡沒看到人');
-    renderer.updatePlate();
+    renderer.learn(gain);
+    renderer.prepare();
     flock = next; t = 0; mode = 'vanishing';
   } else {
     if (found) flock = next; // 人移動過，烏鴉要飛回現在的位置
     t = DURATION; mode = 'returning';
   }
+  base = mask;
+  if (moved) say('鏡頭或燈光好像變了，背景可能對不上，請重新擷取空背景', 5000);
   if (settings.sound) playFlock(mode === 'returning');
   updateButton();
 }
 
 function finish(next) {
+  if (next === 'hidden' && !renderer.captured && !hinted) {
+    hinted = true;
+    say('有殘影嗎？再彈一次回來，按「擷取空背景」就會消失得很乾淨', 6000);
+  }
   mode = next;
   readyAt = performance.now() + 500;
-  detectors.clear();
+  snaps.reset();
   updateButton();
 }
 
 function watchHands(now) {
   const aspect = video.videoWidth / video.videoHeight;
   const hands = now < readyAt || counting ? [] : vision.detectHands(video);
-  for (const { id } of hands) if (!detectors.has(id)) detectors.set(id, new SnapDetector());
-  let pinched = false;
-  for (const [id, detector] of detectors) {
-    const points = hands.find((h) => h.id === id)?.points ?? null;
-    detector.sensitivity = settings.sensitivity / 100;
-    const r = detector.update(points, aspect, now);
-    pinched ||= r.pinched;
-    if (points) detector.at = points[9];
-    if (r.snapped) {
-      const { x, y } = detector.at;
-      toggle([settings.mirror ? 1 - x : x, y]);
-      break;
-    }
-  }
-  $('hand').dataset.state = pinched ? 'ready' : hands.length ? 'seen' : 'none';
-  $('hand').textContent = pinched ? '準備好了，彈！' : hands.length ? '看到手了' : '沒看到手';
+  lastHands = hands;
+  const { state, snapped } = snaps.update(hands, aspect, now, settings.sensitivity / 100);
+  if (mode === 'visible' && renderer.itemSize != null) palm.update(hands, aspect, now);
+  else palm.release();
+  const before = fists.charged;
+  if (mode === 'visible' && settings.blackflash) fists.update(hands, aspect, now);
+  else fists.reset();
+  if (settings.sound && fists.charged && !before) playCharge();
+  if (settings.sound && fists.hits.length) playBlackFlash();
+  if (snapped && !fists.blocksSnap(now)) toggle([settings.mirror ? 1 - snapped.x : snapped.x, snapped.y]);
+  const fist = fists.state(now), shown = fist === 'charged' ? fist : palm.open ? 'palm' : state === 'ready' || fist === 'none' ? state : fist;
+  $('hand').dataset.state = shown;
+  $('hand').textContent = { none: '沒看到手', seen: '看到手了', ready: '準備好了，彈！', palm: '懸浮中', armed: '握拳！', charged: '黑閃，揮拳！' }[shown];
 }
 
 function onVideoFrame(now) {
   renderer.setVideo(video);
   const eroding = erosion(t) < 1.35;
   if ((mode === 'vanishing' || mode === 'returning') && eroding) {
-    renderer.setMask(vision.segment(video));
-  } else if (mode === 'visible' && frameId++ % 5 === 0) {
-    renderer.setMask(vision.segment(video));
-    renderer.updatePlate(); // 趁人還在，慢慢記住背景
+    readMask();
+  } else if (mode === 'visible' && !renderer.captured && frameId++ % 5 === 0) {
+    const image = shot(), mask = vision.segment(image), gain = background.exposure(image, mask);
+    addHands(mask, lastHands);
+    renderer.setMask(mask);
+    renderer.learn(gain); // 趁人還在，慢慢記住背景
   }
   if (mode === 'visible' || mode === 'hidden') watchHands(now);
 }
@@ -170,14 +193,10 @@ function drawLive(dt) {
   if (mode === 'returning' && (t -= dt * RETURN_SPEED) <= 0) { t = 0; finish('visible'); }
   const active = mode === 'vanishing' || mode === 'returning';
   if (active) flock.update(t, mode === 'vanishing' ? 1 : -1);
-  const end = ERODE_START + ERODE_TIME;
-  renderer.draw({
-    flock, birds: active, mirror: settings.mirror,
-    erosion: mode === 'visible' ? -1 : erosion(t) + Math.max(0, t - end) * 8,
-    plateMix: mode === 'visible' ? 0 : smooth(end - 0.1, end + 0.4, t),
-    grade: mode === 'visible' ? 0 : smooth(0, 0.2, t) * (1 - smooth(2.6, 4.3, t)),
-    flash: active && settings.flash ? smooth(0, 0.04, t) * (1 - smooth(0.24, 0.32, t)) * (mode === 'returning' ? 0.6 : 1) : 0,
-  });
+  if (mode !== 'visible') palm.release(); // 人消失時，手上的東西也收掉
+  if (mode !== 'visible') fists.reset();
+  const aspect = canvas.width / canvas.height, { mirror, flash } = settings;
+  renderer.draw({ flock, birds: active, mirror, palm: palm.step(dt), punch: punch.step(dt, fists.step(dt, aspect, performance.now()), aspect, { mirror, calm, flash }), calm, ...look(mode, t, settings.flash) });
 }
 
 function loop(now) {
@@ -203,7 +222,9 @@ async function captureBackground() {
   updateButton();
   const box = $('countdown');
   box.hidden = false;
+  background.capture('begin', shot());
   for (let n = 5; n > 0; n--) {
+    if (n === 1) background.capture('middle', shot());
     box.firstElementChild.textContent = n;
     await new Promise((r) => setTimeout(r, 1000));
   }
@@ -211,12 +232,12 @@ async function captureBackground() {
   counting = false;
   updateButton();
   if (mode !== 'visible') return; // 倒數途中換了攝影機以外的狀態
-  const mask = vision.segment(video);
-  const seen = mask.data.reduce((n, v) => n + (v > 140), 0) / mask.data.length;
-  if (seen > 0.02) return say('還看得到人，背景沒有更新。請完全離開畫面再試一次', 5000);
-  renderer.setVideo(video);
-  renderer.updatePlate(true);
-  say('背景記好了，回來彈指吧');
+  const image = shot(), verdict = background.capture('finish', image, vision.segment(image));
+  if (verdict.ok) {
+    renderer.setVideo(video);
+    renderer.capture();
+  }
+  say(verdict.text, 5000);
 }
 
 /* ---------- 介面 ---------- */
@@ -241,7 +262,7 @@ function wake() {
   document.body.classList.remove('quiet');
   clearTimeout(quietTimer);
   quietTimer = setTimeout(() => {
-    if (!$('settings').open && !document.querySelector('#bar :focus-visible')) document.body.classList.add('quiet');
+    if (!document.querySelector('dialog[open]') && !document.querySelector('#bar :focus-visible')) document.body.classList.add('quiet');
   }, 3500);
 }
 for (const e of ['pointermove', 'pointerdown', 'keydown']) addEventListener(e, wake);
@@ -249,7 +270,7 @@ for (const e of ['pointermove', 'pointerdown', 'keydown']) addEventListener(e, w
 function save() { localStorage.setItem('yayin', JSON.stringify(settings)); }
 $('sensitivity').value = settings.sensitivity;
 $('sensitivity').addEventListener('input', (e) => { settings.sensitivity = +e.target.value; save(); });
-for (const key of ['mirror', 'sound', 'flash']) {
+for (const key of ['mirror', 'sound', 'flash', 'blackflash']) {
   $(key).checked = settings[key];
   $(key).addEventListener('change', (e) => { settings[key] = e.target.checked; save(); });
 }
@@ -263,15 +284,21 @@ $('start').addEventListener('click', start);
 $('toggle').addEventListener('click', () => toggle());
 $('background').addEventListener('click', captureBackground);
 $('openSettings').addEventListener('click', () => $('settings').showModal());
-$('settings').addEventListener('click', (e) => { if (e.target === e.currentTarget) e.currentTarget.close(); });
+$('openItem').addEventListener('click', () => $('itemDialog').showModal());
+for (const id of ['settings', 'itemDialog']) $(id).addEventListener('click', (e) => { if (e.target === e.currentTarget) e.currentTarget.close(); });
 addEventListener('keydown', (e) => {
-  if (e.code !== 'Space' || mode === 'idle' || !vision || $('settings').open || e.target.closest?.('button')) return;
+  if (e.code !== 'Space' || mode === 'idle' || !vision || document.querySelector('dialog[open]') || e.target.closest?.('button')) return;
   e.preventDefault();
   if (!e.repeat) toggle();
 });
 
 try {
   renderer = new Renderer(canvas);
+  let item;
+  try { item = JSON.parse(localStorage.getItem('yayin-item')); } catch { /* 沒有存過就用預設 */ }
+  const apply = async (next) => renderer.setItem(await buildItem(next), next?.size);
+  apply(item).catch(console.error);
+  itemForm($('item'), item, async (next) => { await apply(next); localStorage.setItem('yayin-item', JSON.stringify(next)); });
   requestAnimationFrame(loop);
 } catch (e) {
   console.error(e);

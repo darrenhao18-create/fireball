@@ -59,3 +59,39 @@ export function playFlock(returning) {
   }
   for (let k = 0; k < 6; k++) caw(t0 + 0.4 + Math.random() * 1.7, 0.05 + Math.random() * 0.09, pan());
 }
+
+function crackle(t, peak, length, cutoff) {
+  const n = ctx.createBufferSource(), f = ctx.createBiquadFilter();
+  n.buffer = noise; f.type = 'highpass'; f.frequency.value = cutoff;
+  n.connect(f).connect(envelope(t, 0.002, peak, length, Math.random() - 0.5));
+  n.start(t, Math.random() * 0.8, length);
+}
+
+function zap(t, from, to, peak, length) {
+  const o = ctx.createOscillator(), buzz = ctx.createOscillator(), depth = ctx.createGain();
+  o.type = 'sawtooth'; buzz.type = 'square';
+  o.frequency.setValueAtTime(from, t); o.frequency.exponentialRampToValueAtTime(to, t + length);
+  buzz.frequency.value = 63; depth.gain.value = from * 0.4;
+  buzz.connect(depth).connect(o.frequency);
+  o.connect(envelope(t, 0.004, peak, length));
+  for (const s of [o, buzz]) { s.start(t); s.stop(t + length); }
+}
+
+/** 握拳：電流聲由疏到密 */
+export function playCharge() {
+  if (!ctx) return;
+  const t = ctx.currentTime + 0.005;
+  zap(t, 90, 220, 0.05, 0.45);
+  for (let k = 0; k < 16; k++) crackle(t + 0.5 * (1 - Math.random() ** 2), 0.04 + Math.random() * 0.06, 0.03, 2500);
+}
+
+/** 黑閃：先一聲脆響，再來低沉的爆炸和殘餘電流 */
+export function playBlackFlash() {
+  if (!ctx) return;
+  const t = ctx.currentTime + 0.005, o = ctx.createOscillator();
+  crackle(t, 0.5, 0.14, 900);
+  zap(t, 1400, 60, 0.14, 0.3);
+  o.frequency.setValueAtTime(150, t); o.frequency.exponentialRampToValueAtTime(28, t + 0.6);
+  o.connect(envelope(t, 0.006, 0.8, 0.8)); o.start(t); o.stop(t + 0.8);
+  for (let k = 0; k < 14; k++) crackle(t + 0.12 + Math.random() * 0.7, 0.03 + Math.random() * 0.08, 0.04, 3000);
+}

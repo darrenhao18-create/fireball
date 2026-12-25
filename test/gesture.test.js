@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { SnapDetector } from '../src/gesture.js';
+import { SnapDetector, SnapWatcher } from '../src/gesture.js';
 
 // 直立的手，掌長 0.2。只有拇指尖(4)和中指尖(12)會動，座標已含 aspect=1
 function hand(thumb, middle) {
@@ -32,3 +32,13 @@ test('握拳轉比讚不會觸發', () => {
   const fist = hand({ x: 0.47, y: 0.63 }, { x: 0.49, y: 0.64 });
   assert.equal(run([fist, fist, fist, thumbsUp, thumbsUp], 1), 0);
 });
+test('左右手同時入鏡時，任一手彈指都會觸發並回報位置', () => {
+  const w = new SnapWatcher();
+  const step = (right, i) => w.update([{ id: 'Left', points: OPEN }, { id: 'Right', points: right }], 1, i * 33, 0.5);
+  assert.equal(step(PINCH, 0).state, 'seen');
+  assert.equal(step(PINCH, 1).state, 'ready');
+  const { snapped } = step(SNAPPED, 2);
+  assert.deepEqual([snapped.x, snapped.y], [0.5, 0.6]);
+  assert.equal(w.update([], 1, 99, 0.5).state, 'none');
+});
+test('電腦較慢、每 0.25 秒才取樣一次也偵測得到', () => assert.equal(run([PINCH, PINCH, null, SNAPPED], 0.5, 200) + run([PINCH, PINCH, SNAPPED], 0.5, 250), 2));

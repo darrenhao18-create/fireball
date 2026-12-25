@@ -27,6 +27,7 @@ button:disabled{opacity:.5;cursor:default}
 #hand[data-state=ready]{background:var(--red)}
 #hand[data-state=seen]{background:var(--moon);color:var(--night)}
 .live #bar{display:flex}.live #hand{display:block}
+@media(max-width:420px){#bar{gap:6px}#bar button{padding:0 .8rem}}
 #bar,#hand{transition:opacity .3s}
 .quiet #bar,.quiet #hand{opacity:0}
 .quiet.live{cursor:none}
@@ -48,4 +49,17 @@ input{accent-color:var(--red)}
 input[type=checkbox]{width:22px;height:22px}
 input[type=range]{width:100%;height:28px}
 dialog button{width:100%;margin-top:1rem}
+@media(max-height:600px){dialog label{min-height:40px}}
 @media(prefers-reduced-motion:reduce){*{transition:none!important}}
+.item{display:grid;gap:8px}
+.item [hidden]{display:none!important}
+.itemKinds{display:grid;grid-template-columns:repeat(3,1fr);gap:4px;padding:4px;border-radius:8px;background:#2c1e20}
+.itemKinds label{justify-content:center;min-height:40px;border-radius:5px;cursor:pointer}
+.itemKinds input{position:absolute;opacity:0;width:1px;height:1px}
+.itemKinds label:has(:checked){background:var(--moon);color:var(--night);font-weight:600}
+.itemKinds label:has(:focus-visible){outline:3px solid #fff;outline-offset:2px}
+.item canvas{width:100%;border-radius:8px;background:radial-gradient(#5a3a3c,#231819)}
+.item .itemNote{margin:0;font-size:14px;color:#d3bfb6}
+.item textarea{width:100%;padding:8px 10px;border:1px solid #5a4245;border-radius:6px;background:#231819;color:inherit;font:inherit;resize:vertical}
+.item input[type=color]{width:56px;height:36px;padding:2px;border:1px solid #5a4245;border-radius:6px;background:#231819}
+.item button{width:100%;margin:0;background:#3a282b}

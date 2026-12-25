@@ -38,7 +38,7 @@ export class Vision {
 
   detectHands(video) {
     const r = this.hands.detectForVideo(video, this.#time());
-    return r.landmarks.map((points, i) => ({ id: r.handedness[i]?.[0]?.categoryName ?? String(i), points }));
+    return r.landmarks.map((points, i) => ({ id: r.handedness[i]?.[0]?.categoryName ?? String(i), points, world: r.worldLandmarks[i] }));
   }
 
   /** 回傳 { data: Uint8Array, width, height }，255 = 人 */
