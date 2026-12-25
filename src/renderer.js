@@ -2,6 +2,7 @@ import { crowMesh, featherMesh } from './meshes.js';
 import { STRIDE } from './flock.js';
 import { fillBody } from './background.js';
 import { ItemView, place } from './item.js';
+import { BlackFlashView } from './blackflash.js';
 
 const QUAD = `#version 300 es
 in vec2 p; uniform float uFlip; out vec2 uv;
@@ -67,6 +68,7 @@ void main(){
 const COMPOSITE = `${COMMON}
 uniform float uMirror, uErosion, uPlateMix, uGrade, uFlash, uReach, uMoon, uIdle;
 uniform vec2 uOrigin; uniform vec3 uGain;
+uniform float uPunch, uInk, uLines, uDread, uSeed; uniform vec3 uCam; uniform vec4 uShock, uAura0, uAura1; // 黑閃
 float hash(vec2 p){ p=fract(p*vec2(123.34,456.21)); p+=dot(p,p+45.32); return fract(p.x*p.y); }
 float noise(vec2 p){ vec2 i=floor(p), f=fract(p); f=f*f*(3.-2.*f);
   return mix(mix(hash(i),hash(i+vec2(1,0)),f.x),mix(hash(i+vec2(0,1)),hash(i+vec2(1,1)),f.x),f.y); }
@@ -84,7 +86,14 @@ void main(){
     vec3 m = vec3(.97,.90,.84) - .10*noise(q*7.) - .05*noise(q*19.);
     o = vec4(mix(sky + .10*exp(-6.*max(d-uMoon,0.)), m, moon),1); return;
   }
-  vec2 c = vec2(mix(uv.x,1.-uv.x,uMirror), uv.y);
+  vec2 w = uv, hit = vec2(0); float len = 0., ring = 0.;
+  if(uPunch>.5){                 // 黑閃：畫面震動，震波把空間往外推
+    w = (uv-.5)/uCam.z + .5 + uCam.xy;
+    hit = (w-.5)*vec2(uAspect,1) - uShock.xy; len = length(hit)+1e-4; hit /= len;
+    ring = uShock.w*exp(-pow((len-uShock.z)/.09,2.));
+    w -= hit*ring/vec2(uAspect,1);
+  }
+  vec2 c = vec2(mix(w.x,1.-w.x,uMirror), w.y);
   vec3 live = texture(uVideo,c).rgb;
   vec3 col = live;
   if(uErosion>-.25 || uPlateMix>0.){
@@ -108,6 +117,23 @@ void main(){
   col = mix(col,g,uGrade);
   float inv = 1.-smoothstep(.10,.52,dot(col,vec3(.299,.587,.114)));
   col = mix(col, vec3(.80,.065,.02)*inv + vec3(.012,.01,.015), uFlash);
+  if(uPunch>.5){
+    float k = 1.-dot(col,vec3(.299,.587,.114));
+    vec2 p = (w-.5)*vec2(uAspect,1);
+    for(int i=0;i<2;i++){        // 拳頭四周壓暗染紅，黑色閃電才跳得出來
+      vec4 a = i==0 ? uAura0 : uAura1; vec2 e = (p-a.xy)/a.z;
+      col = mix(col, col*vec3(.50,.13,.15), a.w*exp(-dot(e,e)));
+    }
+    col.r += ring*5.;
+    float g = dot(col,vec3(.299,.587,.114));
+    col = mix(col, mix(vec3(g),col,.3)*vec3(.60,.25,.27), uDread*smoothstep(-.1,.9,len));
+    float line = smoothstep(.60,.72,noise(hit*24.+uSeed))*smoothstep(.30,.85,len+.35*noise(hit*7.-uSeed));
+    col = mix(col, vec3(.02,.004,.008), line*uLines);
+    // 衝擊格：亮的背景變黑，暗的地方變紅，最暗的燒白
+    vec3 ink = mix(vec3(.015,.0,.005), vec3(.86,.03,.05), smoothstep(.56,.72,k));
+    ink = mix(ink, vec3(1.,.93,.88), smoothstep(.80,.93,k));
+    col = mix(col, ink, uInk);
+  }
   o = vec4(col,1);
 }`;
 
@@ -160,6 +186,7 @@ export class Renderer {
     this.mask = this.#texture(gl.LINEAR);
     gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
     gl.texImage2D(gl.TEXTURE_2D, 0, gl.RG8, 1, 1, 0, gl.RG, gl.UNSIGNED_BYTE, new Uint8Array(2));
+    this.blackflash = new BlackFlashView(gl);
     this.gain = [1, 1, 1];
     this.resize(canvas.width, canvas.height);
   }
@@ -328,7 +355,14 @@ export class Renderer {
     set('uGrade', s.grade ?? 0); set('uFlash', s.flash ?? 0);
     set('uGain', ...this.gain);
     set('uReach', s.flock?.reach ?? 1); set('uOrigin', ...(s.moon ?? s.flock?.origin ?? [0.5, 0.5]));
+    const { punch } = s;
+    set('uPunch', punch ? 1 : 0);
+    if (punch) {
+      set('uInk', punch.ink); set('uLines', punch.lines); set('uDread', punch.dread); set('uSeed', punch.seed);
+      set('uCam', ...punch.cam); set('uShock', ...punch.shock); set('uAura0', ...punch.aura[0]); set('uAura1', ...punch.aura[1]);
+    }
     gl.drawArrays(gl.TRIANGLES, 0, 3);
+    if (punch) this.blackflash.draw(punch, aspect);
     if (s.palm && this.itemSize != null) this.item.draw(place(s.palm, aspect, this.item.shape, this.itemSize, s.mirror, s.calm), aspect);
     if (!s.flock || !s.birds) return;
 

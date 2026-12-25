@@ -4,20 +4,22 @@ import { SnapWatcher } from './gesture.js';
 import { PalmWatcher } from './palm.js';
 import { buildItem } from './item.js';
 import { itemForm } from './itemform.js';
+import { FistWatcher } from './fist.js';
+import { BlackFlash } from './blackflash.js';
 import { Sampler, Background, addHands, merge } from './background.js';
-import { unlockAudio, playFlock } from './sound.js';
+import { unlockAudio, playFlock, playCharge, playBlackFlash } from './sound.js';
 
 const $ = (id) => document.getElementById(id);
 const canvas = $('stage'), video = $('camera');
 const calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
 
-const settings = { sensitivity: 50, mirror: true, sound: true, flash: !calm, camera: '' };
+const settings = { sensitivity: 50, mirror: true, sound: true, flash: !calm, blackflash: true, camera: '' };
 try { Object.assign(settings, JSON.parse(localStorage.getItem('yayin'))); } catch { /* 沒有存過就用預設 */ }
 
 let renderer, vision, stream, flock;
 let mode = 'idle'; // idle → visible → vanishing → hidden → returning → visible
 let t = 0, last = 0, frameId = 0, lastVideoTime = -1, readyAt = 0, counting = false, lastHands = [];
-const snaps = new SnapWatcher(), sampler = new Sampler(), palm = new PalmWatcher();
+const snaps = new SnapWatcher(), sampler = new Sampler(), palm = new PalmWatcher(), fists = new FistWatcher(), punch = new BlackFlash();
 let background = new Background(), base = null, hinted = false; // base：發動當下的人像範圍
 
 /* ---------- 開始畫面 ---------- */
@@ -79,7 +81,7 @@ function resetStage() {
   renderer.resize(video.videoWidth, video.videoHeight);
   background = new Background();
   mode = 'visible'; t = 0; flock = null; lastVideoTime = -1; frameId = 0;
-  snaps.reset(); palm.reset();
+  snaps.reset(); palm.reset(); fists.reset(); punch.reset();
   updateButton();
 }
 
@@ -161,10 +163,15 @@ function watchHands(now) {
   const { state, snapped } = snaps.update(hands, aspect, now, settings.sensitivity / 100);
   if (mode === 'visible' && renderer.itemSize != null) palm.update(hands, aspect, now);
   else palm.release();
-  if (snapped) toggle([settings.mirror ? 1 - snapped.x : snapped.x, snapped.y]);
-  const shown = palm.open ? 'palm' : state;
+  const before = fists.charged;
+  if (mode === 'visible' && settings.blackflash) fists.update(hands, aspect, now);
+  else fists.reset();
+  if (settings.sound && fists.charged && !before) playCharge();
+  if (settings.sound && fists.hits.length) playBlackFlash();
+  if (snapped && !fists.blocksSnap(now)) toggle([settings.mirror ? 1 - snapped.x : snapped.x, snapped.y]);
+  const fist = fists.state(now), shown = fist === 'charged' ? fist : palm.open ? 'palm' : state === 'ready' || fist === 'none' ? state : fist;
   $('hand').dataset.state = shown;
-  $('hand').textContent = { none: '沒看到手', seen: '看到手了', ready: '準備好了，彈！', palm: '懸浮中' }[shown];
+  $('hand').textContent = { none: '沒看到手', seen: '看到手了', ready: '準備好了，彈！', palm: '懸浮中', armed: '握拳！', charged: '黑閃，揮拳！' }[shown];
 }
 
 function onVideoFrame(now) {
@@ -187,7 +194,9 @@ function drawLive(dt) {
   const active = mode === 'vanishing' || mode === 'returning';
   if (active) flock.update(t, mode === 'vanishing' ? 1 : -1);
   if (mode !== 'visible') palm.release(); // 人消失時，手上的東西也收掉
-  renderer.draw({ flock, birds: active, mirror: settings.mirror, palm: palm.step(dt), calm, ...look(mode, t, settings.flash) });
+  if (mode !== 'visible') fists.reset();
+  const aspect = canvas.width / canvas.height, { mirror, flash } = settings;
+  renderer.draw({ flock, birds: active, mirror, palm: palm.step(dt), punch: punch.step(dt, fists.step(dt, aspect, performance.now()), aspect, { mirror, calm, flash }), calm, ...look(mode, t, settings.flash) });
 }
 
 function loop(now) {
@@ -261,7 +270,7 @@ for (const e of ['pointermove', 'pointerdown', 'keydown']) addEventListener(e, w
 function save() { localStorage.setItem('yayin', JSON.stringify(settings)); }
 $('sensitivity').value = settings.sensitivity;
 $('sensitivity').addEventListener('input', (e) => { settings.sensitivity = +e.target.value; save(); });
-for (const key of ['mirror', 'sound', 'flash']) {
+for (const key of ['mirror', 'sound', 'flash', 'blackflash']) {
   $(key).checked = settings[key];
   $(key).addEventListener('change', (e) => { settings[key] = e.target.checked; save(); });
 }

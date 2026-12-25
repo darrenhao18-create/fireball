@@ -5,6 +5,8 @@ import { Flock, erosion, look, DURATION, RETURN_SPEED } from '../src/flock.js';
 import { SnapWatcher } from '../src/gesture.js';
 import { PalmWatcher } from '../src/palm.js';
 import { buildItem } from '../src/item.js';
+import { FistWatcher } from '../src/fist.js';
+import { BlackFlash } from '../src/blackflash.js';
 import { Sampler, merge } from '../src/background.js';
 
 const nativeStop = MediaStreamTrack.prototype.stop, nativeClone = MediaStreamTrack.prototype.clone;
@@ -58,6 +60,8 @@ class Camera {
     this.outputs = new Set();
     this.snaps = new SnapWatcher();
     this.palm = new PalmWatcher();
+    this.fists = new FistWatcher();
+    this.punch = new BlackFlash();
     this.mode = 'visible';
     this.hand = 'none';
     this.t = 0;
@@ -159,6 +163,13 @@ class Camera {
     return this.palm.step(dt);
   }
 
+  /** 黑閃這一格的畫面；沒有就回傳 null */
+  #strike(dt) {
+    const { settings } = this.app, { width, height } = this.renderer.canvas, aspect = width / height;
+    if (this.mode !== 'visible' || !settings.blackflash) this.fists.reset();
+    return this.punch.step(dt, this.fists.step(dt, aspect, performance.now()), aspect, { calm, flash: settings.flash ?? !calm });
+  }
+
   /** 回傳要送出去的畫面；沒有特效時直接回傳原本那格，不重畫 */
   async #process(frame) {
     const { model, settings } = this.app;
@@ -170,8 +181,8 @@ class Camera {
     if (this.captureStep) await this.#capture(frame);
     if (this.wantToggle) await this.#toggle(frame);
     else if (this.mode === 'visible' || this.mode === 'hidden') this.#watch(frame);
-    const palm = this.#hold(dt);
-    if (this.mode === 'visible' && !palm) return frame;
+    const palm = this.#hold(dt), punch = this.#strike(dt);
+    if (this.mode === 'visible' && !palm && !punch) return frame;
 
     if (this.mode === 'vanishing' && (this.t += dt) >= DURATION) this.#finish('hidden');
     if (this.mode === 'returning' && (this.t -= dt * RETURN_SPEED) <= 0) { this.#finish('visible'); return frame; }
@@ -180,7 +191,7 @@ class Camera {
     renderer.setVideo(frame);
     if (answer.mask) this.#useMask(answer);
     if (active) this.flock.update(this.t, this.mode === 'vanishing' ? 1 : -1);
-    renderer.draw({ flock: this.flock, birds: active, mirror: false, palm, calm, ...look(this.mode, this.t, settings.flash ?? !calm) });
+    renderer.draw({ flock: this.flock, birds: active, mirror: false, palm, punch, calm, ...look(this.mode, this.t, settings.flash ?? !calm) });
     // 消失後畫面雖然不動，仍要每格重畫：重複用同一格的話 Chrome 不會送出去，對方會以為斷線
     return new VideoFrame(renderer.canvas, { timestamp: frame.timestamp, duration: frame.duration ?? undefined, alpha: 'discard' });
   }
@@ -199,10 +210,10 @@ class Camera {
   async #watch(frame) {
     const { model, settings } = this.app;
     if (model.busy) return;
-    const holding = this.app.item && this.mode === 'visible';
-    const hands = (settings.gesture || holding) && !this.counting && performance.now() > this.readyAt;
-    const segment = !this.renderer.captured && this.mode === 'visible' && !this.counting && this.count++ % 5 === 0;
-    if (!hands) { this.#setHand('none'); this.palm.release(); }
+    const visible = this.mode === 'visible', holding = this.app.item && visible, fighting = settings.blackflash && visible;
+    const hands = (settings.gesture || holding || fighting) && !this.counting && performance.now() > this.readyAt;
+    const segment = !this.renderer.captured && visible && !this.counting && this.count++ % 5 === 0;
+    if (!hands) { this.#setHand('none'); this.palm.release(); this.fists.reset(); }
     if (!hands && !segment) return;
     const keep = frame.clone(), aspect = frame.displayWidth / frame.displayHeight, mode = this.mode;
     try {
@@ -214,10 +225,13 @@ class Camera {
         this.renderer.learn(answer.gain);
       }
       if (!answer.hands) return;
-      if (holding) this.palm.update(answer.hands, aspect, performance.now());
-      const { state, snapped } = this.snaps.update(settings.gesture ? answer.hands : [], aspect, performance.now(), settings.sensitivity / 100);
-      this.#setHand(this.palm.open ? 'palm' : state);
-      if (snapped) this.toggle([snapped.x, snapped.y]);
+      const now = performance.now();
+      if (holding) this.palm.update(answer.hands, aspect, now);
+      if (fighting) this.fists.update(answer.hands, aspect, now);
+      const { state, snapped } = this.snaps.update(settings.gesture ? answer.hands : [], aspect, now, settings.sensitivity / 100);
+      const fist = this.fists.state(now);
+      this.#setHand(fist === 'charged' ? fist : this.palm.open ? 'palm' : state === 'ready' || fist === 'none' ? state : fist);
+      if (snapped && !this.fists.blocksSnap(now)) this.toggle([snapped.x, snapped.y]);
     } finally { keep.close(); }
   }
 

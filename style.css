@@ -49,6 +49,7 @@ input{accent-color:var(--red)}
 input[type=checkbox]{width:22px;height:22px}
 input[type=range]{width:100%;height:28px}
 dialog button{width:100%;margin-top:1rem}
+@media(max-height:600px){dialog label{min-height:40px}}
 @media(prefers-reduced-motion:reduce){*{transition:none!important}}
 .item{display:grid;gap:8px}
 .item [hidden]{display:none!important}
